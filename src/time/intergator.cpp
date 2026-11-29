@@ -69,7 +69,8 @@ namespace hd_time
         double cfl,
         double& hydro_inverse_dt,
         double& source_dt_limit,
-        hydro::StarPressureCache* star_pressure_cache
+        hydro::StarPressureCache* star_pressure_cache,
+        std::array<hydro::FaceFlux, hd_core::NDIM>* face_flux_callback
     )
     {
         performance::Scope timer(performance::Section::RHS);
@@ -78,11 +79,12 @@ namespace hd_time
         std::vector<hd_core::Conserved> rhs;
         hydro::Limiter limiter = hydro::parse_limiter(cfg.limiter);
         hydro::Reconstructor reconstructor = hydro::parse_reconstructor(cfg.reconstructor);
-        hydro::compute_hydro_rhs(mesh, scheme, solver, rhs,reconstructor,limiter,cfg.limiter_beta,star_pressure_cache);
+        hydro::compute_hydro_rhs(mesh, scheme, solver, rhs, reconstructor, limiter,
+                                cfg.limiter_beta, star_pressure_cache, face_flux_callback);
         // Sum of maxima is a conservative bound on the maximum combined cell
         // rate. Keep the hydro-only record unchanged for existing diagnostics.
         const double inverse_dt = hydro::max_inverse_dt
-            + hd_source::add_transport_rhs(mesh, time, cfg, source_list, rhs);
+            + hd_source::add_transport_rhs(mesh, time, cfg, source_list, rhs, face_flux_callback);
         if (!std::isfinite(inverse_dt) || inverse_dt < 0.0)
             throw std::invalid_argument("RHS requires a finite nonnegative CFL rate");
         const double hydro_limit = inverse_dt == 0.0

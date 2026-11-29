@@ -36,7 +36,8 @@ void add_transport_flux(
 double add_transport_rhs(
     const hd_core::MeshBlock& stage, double time,
     const config::SimulationConfig& cfg, const SourceList& sources,
-    std::vector<hd_core::Conserved>& rhs)
+    std::vector<hd_core::Conserved>& rhs,
+    std::array<hydro::FaceFlux, hd_core::NDIM>* face_flux)
 {
     if (std::none_of(sources.begin(), sources.end(), [](const SourceTerm& source) {
             return source.kind == SourceKind::Transport;
@@ -50,7 +51,27 @@ double add_transport_rhs(
         hd_core::Conserved flux{};
         std::array<double, 2> rate{};
         add_transport_flux(stage, face, time, cfg, sources, flux, rate);
-        const auto balance = flux * stage.face_area[info.direction].at(info.storage_coordinates);
+        const int d = info.direction;
+        const double area = stage.face_area[d].at(info.storage_coordinates);
+        const auto balance = flux * area;
+        if (face_flux)
+        {
+            auto local = info.storage_coordinates;
+            for (int axis = 0; axis < hd_core::NDIM; ++axis)
+                local[axis] -= stage.nghost[axis];
+            auto& field = (*face_flux)[d];
+            field.at(local) += flux;
+
+            // A periodic seam is evaluated once, but Godunov stores both boundary planes.
+            if (local[d] == 0 && stage.bc_lower[d] == boundary::BoundaryCondition::Periodic)
+            {
+                local[d] = stage.nactive[d];
+                const auto upper = hd_core::Index_add_offset(local, stage.nghost);
+                const double upper_area = stage.face_area[d].at(upper);
+                // Both cells receive the same area-integrated transport through the seam.
+                field.at(local) += (area == upper_area ? flux : balance / upper_area);
+            }
+        }
         if (info.left_active != hd_core::MeshBlock::invalid_active_index)
         {
             const auto flat = stage.active_to_storage[info.left_active];

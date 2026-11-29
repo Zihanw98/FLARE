@@ -9,6 +9,7 @@
 #include <vector>
 #include "mesh.h"
 #include "config.h"
+#include "hydro/faceflux.h"
 
 namespace hd_user { struct UserHooks; }
 
@@ -39,6 +40,23 @@ namespace hd_source
         const hd_core::MeshBlock& stage, std::size_t face, double time,
         const config::SimulationConfig& cfg, hd_core::Conserved& flux,
         std::array<double, 2>& inverse_dt)>;
+    /** @brief Add a finite conserved-state increment to a candidate after its ordinary RHS update.
+     * stages and stage_weights describe the time quadrature. transferred_mass[d] contains
+     * signed mass integrated over each face and over the update interval, in Godunov face order.
+     * Global Euler supplies one stage, the initial mesh, with unit weight.
+     */
+    using StageUpdateFunction = std::function<void(
+        const hd_core::MeshBlock& initial,
+        const hd_core::MeshBlock& candidate,
+        const std::vector<const hd_core::MeshBlock*>& stages,
+        const std::vector<double>& stage_times,
+        const std::vector<double>& stage_weights,
+        const std::array<std::vector<double>, hd_core::NDIM>& transferred_mass,
+        double dt,
+        const config::SimulationConfig& cfg,
+        std::vector<hd_core::Conserved>& delta_U
+    )>;
+
     /** @brief Physical categories used to label registered sources. */
     enum class SourceKind
     {
@@ -56,6 +74,7 @@ namespace hd_source
         SourceFunction func;
         bool supplies_internal_energy = false; // legacy callbacks: derive thermal rate from E,m,rho
         TransportFunction transport_flux{}; // Only used when kind == Transport.
+        StageUpdateFunction stage_update{};
     };
 
     /** @brief Ordered collection of source terms evaluated for each RHS. */
@@ -68,10 +87,12 @@ namespace hd_source
         hd_core::Conserved& flux, std::array<double, 2>& inverse_dt);
     // 全局显式/隐式 RHS 共用的守恒散度；返回各 cell 输运逆时间尺度的最大值。
     // 每个独立面只计算一次，物理边界只更新域内一侧。
+    // When supplied, add transport to the caller's Godunov fluxes in the same face layout.
     double add_transport_rhs(
         const hd_core::MeshBlock& stage, double time,
         const config::SimulationConfig& cfg, const SourceList& sources,
-        std::vector<hd_core::Conserved>& rhs);
+        std::vector<hd_core::Conserved>& rhs,
+        std::array<hydro::FaceFlux, hd_core::NDIM>* face_flux = nullptr);
     void complete_internal_source(const hd_core::MeshBlock& mesh, const SourceTerm& term,
                                   std::vector<hd_core::Conserved>& rates);
 
@@ -162,5 +183,16 @@ namespace hd_source
         double heating_rate,
         std::vector<hd_core::Conserved>& rhs,
         double& dt_limit
+    );
+    void apply_stage_sources(
+        const SourceList& sources,
+        const hd_core::MeshBlock& initial,
+        hd_core::MeshBlock& candidate,
+        const std::vector<const hd_core::MeshBlock*>& stages,
+        const std::vector<double>& stage_times,
+        const std::vector<double>& stage_weights,
+        const std::array<std::vector<double>, hd_core::NDIM>& transferred_mass,
+        double dt,
+        const config::SimulationConfig& cfg
     );
 }

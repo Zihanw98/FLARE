@@ -1,5 +1,5 @@
 /**
- * @file facefield.h
+ * @file faceflux.h
  * @brief Conserved-flux specialization of the generic face field.
  */
 #pragma once

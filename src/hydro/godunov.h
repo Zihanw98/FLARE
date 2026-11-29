@@ -4,12 +4,13 @@
  */
 #pragma once
 #include "core.h"
+#include "hydro/faceflux.h"
 #include "star_pressure_cache.h"
 #include "reconstruction.h"
 #include "limiter.h"
 #include "riemann/riemann.h"
+#include <array>
 #include <vector>
-
 namespace hd_core
 {
     struct MeshBlock;
@@ -27,6 +28,7 @@ namespace hydro
      * @param[in] reconstructor PCM or PLM face reconstruction.
      * @param[in] limiter Slope limiter used by PLM; ignored by PCM.
      * @param[in] limiter_beta MCbeta parameter in [1, 2] when that limiter is used.
+     * @param[out] face_flux_out Optional Riemann fluxes per unit area and time, indexed by direction and face.
      * @pre Ghost states are filled at the current stage time; PCM needs at least one ghost layer and PLM at least two.
      * @throws std::invalid_argument If mesh/storage or a scheme argument is invalid.
      * @throws std::runtime_error If the solver reports invalid wave speeds or reconstruction fails.
@@ -39,6 +41,7 @@ namespace hydro
         const Reconstructor& reconstructor = Reconstructor::PCM,
         const Limiter& limiter = Limiter::none,
         const double limiter_beta = 1.5,
-        hydro::StarPressureCache* star_pressure_cache = nullptr
+        hydro::StarPressureCache* star_pressure_cache = nullptr,
+        std::array<FaceFlux, hd_core::NDIM>* face_flux_callback = nullptr
     );
 }

@@ -3,6 +3,8 @@
 #include "source/source.h"
 #include "time/integrator.h"
 #include "hydro/riemann/riemann.h"
+#include "hydro/riemann/hll.h"
+#include "physcon/constants.h"
 #include <limits>
 
 namespace
@@ -41,6 +43,166 @@ hd_core::MeshBlock make_mesh()
         cell.synchronize_dual_energy();
     }
     return mesh;
+}
+
+// Prescribe a signed mass flux independent of the cell momentum, so using rho*v for
+// gravity work or applying the old work twice is detectable.
+double mass_flux(const hd_core::MeshBlock& mesh, std::size_t face, bool open_outer)
+{
+    const auto& info = mesh.face_info[face];
+    if (info.left_active == hd_core::MeshBlock::invalid_active_index) return 0.0;
+    if (info.right_active == hd_core::MeshBlock::invalid_active_index)
+        return open_outer ? 0.35 : 0.0;
+    return (face % 2 == 0 ? 0.3 : -0.2) * (info.direction + 1);
+}
+
+double advance_with_mass_flux(hd_core::MeshBlock& mesh, hd_source::SourceTerm gravity, bool open_outer)
+{
+    CHECK(gravity.stage_update);
+    hd_source::SourceTerm transport{"prescribed mass flux", hd_source::SourceKind::Transport, {}};
+    transport.transport_flux = [open_outer](const auto& stage, std::size_t face, double, const auto&,
+                                            auto& flux, auto&) {
+        flux[hd_core::RHO] = mass_flux(stage, face, open_outer);
+    };
+    return hd_time::advance_euler(mesh, 0.0, 0.01, hydro::SpatialScheme::Godunov,
+                                  ZeroFluxSolver{}, {gravity, transport}, {}, {}, 0.4);
+}
+
+void constant_face_work(bool spherical)
+{
+    using namespace hd_core;
+    auto mesh = make_mesh();
+    if (spherical) mesh.geometry = Geometry::Spherical;
+    for (int d = 0; d < NDIM; ++d) mesh.face[d][mesh.nghost[d]+1] += 0.07;
+    mesh.build_geometry();
+    if (spherical)
+    {
+        mesh.bc_lower[0] = mesh.bc_upper[0] = boundary::BoundaryCondition::Reflective;
+        mesh.build_topology();
+    }
+    const auto before = mesh;
+    hd_source::ConstantGravityParams gravity{};
+    for (int d = 0; d < NDIM; ++d) gravity.acceleration[d] = -0.75 * (d+1);
+    const double dt = advance_with_mass_flux(mesh, hd_source::make_constant_gravity(gravity), true);
+    for (std::size_t cell = 0; cell < mesh.active_count; ++cell)
+    {
+        const auto flat = mesh.active_to_storage[cell];
+        const auto storage = mesh.coordinates(flat);
+        double work = 0.0;
+        for (int d = 0; d < NDIM; ++d)
+        {
+            const auto pair = mesh.cell_faces[cell][d];
+            const auto& area = mesh.face_area[d];
+            const auto [left, right] = mesh.cell_face_pos(d, storage);
+            const double center = mesh.cell_volume_center(d, storage);
+            const double rate_left = mass_flux(mesh, pair.lower, true) * area.at(mesh.face_info[pair.lower].storage_coordinates);
+            const double rate_right = mass_flux(mesh, pair.upper, true) * area.at(mesh.face_info[pair.upper].storage_coordinates);
+            work += dt * gravity.acceleration[d] * (rate_left*(center-left) + rate_right*(right-center));
+            CHECK(near(mesh.cells[flat].U[MOMDEN(d)], before.cells[flat].U[MOMDEN(d)]
+                       + dt * before.cells[flat].U[RHO] * gravity.acceleration[d]));
+        }
+        CHECK(near(mesh.cells[flat].U[ENERGY] - before.cells[flat].U[ENERGY], work / mesh.volume_cell[flat], 2e-13));
+    }
+}
+
+// Independent binding-energy integral -G int M(<r) dm/r. For piecewise-constant
+// density its integrand is a quartic polynomial, integrated exactly by this Gauss rule.
+long double binding_energy(const hd_core::MeshBlock& mesh, hd_source::SphericalGravityParams gravity)
+{
+    long double enclosed = gravity.central_mass, energy = 0.0L;
+    for (const auto flat : mesh.active_to_storage)
+    {
+        const auto [left, right] = mesh.cell_face_pos(0, mesh.coordinates(flat));
+        const long double half_width = (right-left)/2;
+        const long double density_factor = 4 * std::acos(-1.0L) * mesh.cells[flat].U[hd_core::RHO];
+        for (int node = -1; node <= 1; ++node)
+        {
+            const long double r = left + half_width * (1 + node*std::sqrt(0.6L));
+            long double interior = enclosed;
+            if (gravity.self_gravity_enabled)
+                interior += density_factor * (r-left) * (r*r+r*left+left*left)/3;
+            const long double weight = (node == 0 ? 8.0L : 5.0L)/9;
+            energy -= physcon::G * half_width * weight * density_factor * r * interior;
+        }
+        if (gravity.self_gravity_enabled)
+            enclosed += mesh.cells[flat].U[hd_core::RHO] * mesh.volume_cell[flat];
+    }
+    return energy;
+}
+
+void spherical_energy_balance(double inner_radius, hd_source::SphericalGravityParams gravity, bool open_outer)
+{
+    using namespace hd_core;
+    auto mesh = make_mesh();
+    mesh.geometry = Geometry::Spherical;
+    mesh.bc_lower[0] = mesh.bc_upper[0] = boundary::BoundaryCondition::Reflective;
+    mesh.set_linear_uniform_faces(0, inner_radius, inner_radius + 1.0);
+    mesh.face[0][mesh.nghost[0]+1] -= 0.1;
+    mesh.build_geometry();
+    mesh.build_topology();
+    const auto before = mesh;
+    const double dt = advance_with_mass_flux(mesh, hd_source::make_spherical_self_gravity(gravity), open_outer);
+    long double gas_change = 0.0L, mean_enclosed = gravity.central_mass;
+    for (const auto flat : mesh.active_to_storage)
+    {
+        gas_change += (mesh.cells[flat].U[ENERGY] - before.cells[flat].U[ENERGY]) * mesh.volume_cell[flat];
+        if (gravity.self_gravity_enabled)
+            mean_enclosed += 0.5L * (mesh.cells[flat].U[RHO] + before.cells[flat].U[RHO]) * mesh.volume_cell[flat];
+        CHECK(mesh.cells[flat].dual_energy_correction == 0);
+    }
+    const double R = mesh.face[0][mesh.nghost[0]+mesh.nactive[0]];
+    const double escaped_mass = dt * mass_flux(mesh, mesh.face_info.size()-1, open_outer) * 4 * physcon::pi * R*R;
+    const double expected = escaped_mass * physcon::G * mean_enclosed / R;
+    const auto potential_change = binding_energy(mesh, gravity) - binding_energy(before, gravity);
+    CHECK(std::abs(potential_change) > 1e-6);
+    CHECK(near(gas_change + potential_change, expected, 2e-12));
+}
+
+void closed_spherical_hll_steps()
+{
+    using namespace hd_core;
+    MeshBlock mesh;
+    mesh.geometry = Geometry::Spherical;
+    mesh.nactive[0] = 24;
+    mesh.nghost[0] = 1;
+    mesh.bc_lower[0] = mesh.bc_upper[0] = boundary::BoundaryCondition::Reflective;
+    mesh.set_linear_uniform_faces(0, 0.4, 1.4);
+    mesh.allocate();
+    mesh.build_geometry();
+    for (const auto flat : mesh.active_to_storage)
+    {
+        Primitives w{};
+        w[RHO] = 1.0 + 0.2 * mesh.cell_center(0, mesh.coordinates(flat));
+        w[PRE] = 5.0;
+        mesh.cells[flat] = Cell(w, 1.4);
+    }
+    boundary::FillBoundary(mesh, 0.0, {});
+    config::SimulationConfig cfg;
+    cfg.reconstructor = "PCM";
+    cfg.spherical_gravity_enabled = cfg.spherical_self_gravity_enabled = true;
+    cfg.spherical_central_mass = 2.5;
+    const auto sources = hd_source::make_sources(cfg, mesh, {});
+    const auto initial = mesh;
+    hydro::HLLSolver solver;
+    double time = 0.0, next = std::numeric_limits<double>::infinity();
+    for (int step = 0; step < 32; ++step)
+        time += hd_time::advance_one_step(mesh, time, 0.001, hd_time::TimeIntegrator::Euler,
+            hydro::SpatialScheme::Godunov, solver, sources, cfg, {}, cfg.cfl, next);
+    long double gas_change = 0.0L, mass_change = 0.0L;
+    for (const auto flat : mesh.active_to_storage)
+    {
+        const auto diff = mesh.cells[flat].U - initial.cells[flat].U;
+        mass_change += diff[RHO] * mesh.volume_cell[flat];
+        gas_change += diff[ENERGY] * mesh.volume_cell[flat];
+        CHECK(mesh.cells[flat].dual_energy_correction == 0);
+    }
+    const hd_source::SphericalGravityParams gravity{cfg.spherical_central_mass, true};
+    const auto residual = gas_change + binding_energy(mesh, gravity) - binding_energy(initial, gravity);
+    CHECK(std::abs(gas_change) > 1e-3);
+    CHECK(std::abs(mass_change) < 1e-12);
+    CHECK(std::abs(residual) < 2e-12);
+    std::cout << "Closed spherical Euler/HLL: gas change=" << gas_change
+              << ", gas + potential residual=" << residual << '\n';
 }
 
 void heating_tests()
@@ -128,6 +290,19 @@ int main()
 {
     return run_test("source parameters, built-ins and time integration", [] {
         heating_tests();
+        constant_face_work(false);
+        if constexpr (hd_core::NDIM == 1)
+        {
+            constant_face_work(true);
+            const double original_G = physcon::G;
+            physcon::G = 1.0;
+            spherical_energy_balance(0.0, {2.5, false}, false);
+            spherical_energy_balance(0.0, {0.0, true}, false);
+            spherical_energy_balance(0.4, {2.5, true}, false);
+            spherical_energy_balance(0.4, {2.5, true}, true);
+            closed_spherical_hll_steps();
+            physcon::G = original_G;
+        }
         auto mesh = make_mesh();
         config::SimulationConfig cfg;
         hd_user::UserHooks hooks;
@@ -175,7 +350,7 @@ int main()
         for (int d = 0; d < hd_core::NDIM; ++d)
             CHECK(near(rhs[0][hd_core::MOMDEN(d)], 1.5 - 0.5 * (d + 1)));
 
-        // Check gravity evolution through both integrators against analytic rates.
+        // Euler uses the actual (zero) mass flux for work. RK2 uses the cell source at its two stages.
         ZeroFluxSolver solver;
         for (auto integrator : {hd_time::TimeIntegrator::Euler, hd_time::TimeIntegrator::RK2})
         {
@@ -184,11 +359,11 @@ int main()
             const double dt = hd_time::advance_one_step(trial, 0.0, 0.01, integrator,
                 hydro::SpatialScheme::Godunov, solver, sources, cfg, hooks, cfg.cfl, next);
             CHECK(near(dt, 0.01));
-            const double quadratic = integrator == hd_time::TimeIntegrator::RK2
-                ? g_squared * dt * dt : 0.0;
+            const double work = integrator == hd_time::TimeIntegrator::RK2
+                ? energy_rate * dt + g_squared * dt * dt : 0.0;
             for (const auto& cell : trial.cells)
             {
-                CHECK(near(cell.U[hd_core::ENERGY], 20.0 + energy_rate * dt + quadratic));
+                CHECK(near(cell.U[hd_core::ENERGY], 20.0 + work));
                 for (int d = 0; d < hd_core::NDIM; ++d)
                     CHECK(near(cell.U[hd_core::MOMDEN(d)], (0.5 - 0.5 * dt) * (d + 1)));
             }

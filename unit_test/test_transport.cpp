@@ -1,6 +1,7 @@
 #include "test_support.h"
 #include "time/implicit.h"
 #include "core/mesh.h"
+#include "hydro/riemann/hll.h"
 #include "microphysics/eos/eos.h"
 #include "microphysics/composition/species.h"
 #include "physcon/constants.h"
@@ -144,6 +145,60 @@ void compare(const MeshBlock& a, const MeshBlock& b, double tolerance = 1e-12)
     for (auto flat : a.active_to_storage)
         for (int k = 0; k < NVAR; ++k)
             CHECK(near(a.cells[flat].U[k], b.cells[flat].U[k], tolerance));
+}
+
+void check_stage_mass(bool spherical, boundary::BoundaryCondition radial_boundary)
+{
+    auto mesh = make_mesh(6, true, spherical);
+    mesh.bc_lower[0] = mesh.bc_upper[0] = radial_boundary;
+    mesh.build_topology();
+    constexpr double momentum = 0.125; // Uniform density and momentum give a known Godunov mass flux.
+    for (auto flat : mesh.active_to_storage)
+        for (int d = 0; d < NDIM; ++d) mesh.cells[flat].U[MOMDEN(d)] = momentum;
+    boundary::FillBoundary(mesh, 0.0, {});
+    hd_microphysics::refresh_thermodynamics(mesh);
+
+    std::vector<int> visits(mesh.face_info.size());
+    hd_source::SourceTerm transport{"mass transfer", hd_source::SourceKind::Transport, {}};
+    transport.transport_flux = [&](const MeshBlock&, std::size_t face, double,
+                                  const auto&, Conserved& flux, auto&) {
+        ++visits[face];
+        flux[RHO] = -0.01 * (face + 1);
+        if constexpr (NCOMP > 0) flux[COMP(0)] = flux[RHO];
+    };
+    std::array<std::vector<double>, NDIM> mass;
+    transport.stage_update = [&](const auto&, const auto&, const auto&, const auto&,
+                                 const auto&, const auto& transferred, double, const auto&, auto&) {
+        mass = transferred;
+    };
+
+    const auto cfg = settings();
+    const double dt = hd_time::advance_euler(mesh, 0.0, 0.001, hydro::SpatialScheme::Godunov,
+                                             hydro::HLLSolver{}, {transport}, cfg, {}, cfg.cfl);
+    for (int count : visits) CHECK(count == 1);
+    for (int d = 0; d < NDIM; ++d)
+    {
+        FaceField<double> received;
+        received.shape = mesh.nactive;
+        ++received.shape[d];
+        received.faces = std::move(mass[d]);
+        for (std::size_t cell = 0; cell < mesh.active_count; ++cell)
+        {
+            auto local = mesh.coordinates_active(mesh.active_to_storage[cell]);
+            const auto pair = mesh.cell_faces[cell][d];
+            for (const auto face : {pair.lower, pair.upper})
+            {
+                const auto& info = mesh.face_info[face];
+                const auto storage = Index_add_offset(local, mesh.nghost);
+                const bool wall = info.left_active == MeshBlock::invalid_active_index ||
+                                  info.right_active == MeshBlock::invalid_active_index;
+                const double hydro_rate = wall ? 0.0 : momentum * mesh.face_area[d].at(storage);
+                const double transport_rate = -0.01 * (face + 1) * mesh.face_area[d].at(info.storage_coordinates);
+                CHECK(near(received.at(local), dt * (hydro_rate + transport_rate), 1e-13));
+                ++local[d];
+            }
+        }
+    }
 }
 
 void global_and_single_level()
@@ -379,6 +434,12 @@ int main(int argc,char** argv)
             auto cfg = settings(); cfg.composition_activate_file = path;
             hd_microphysics::initialize_species_table(cfg);
             hd_microphysics::eos_type = hd_microphysics::Equation_of_State::IdealGas_Mixed;
+        }
+        check_stage_mass(false, boundary::BoundaryCondition::Periodic);
+        if constexpr (NDIM == 1)
+        {
+            check_stage_mass(true, boundary::BoundaryCondition::Reflective);
+            check_stage_mass(true, boundary::BoundaryCondition::Periodic);
         }
         global_and_single_level();
         multilevel_conservation();

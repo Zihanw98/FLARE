@@ -5,13 +5,13 @@
 #include "godunov.h"
 #include "wave_timestep.h"
 #include "riemann/riemann.h"
-#include "facefield.h"
 #include "core.h"
 #include "core/mesh.h"
 #include "utils/performance.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 namespace hydro
 {
     void compute_godunov_rhs(
@@ -21,7 +21,8 @@ namespace hydro
         const Reconstructor& reconstructor,
         const Limiter& limiter,
         const double limiter_beta,
-        hydro::StarPressureCache* star_pressure_cache
+        hydro::StarPressureCache* star_pressure_cache,
+        std::array<FaceFlux, hd_core::NDIM>* face_flux_callback
     )
     {
         // 每次 RHS 都重新统计，避免沿用上一个时间步的限制。
@@ -136,5 +137,7 @@ namespace hydro
                 throw std::runtime_error("Non-finite Godunov CFL rate");
             max_inverse_dt = std::max(max_inverse_dt, inverse_dt);
         }
+        if (face_flux_callback)
+            *face_flux_callback = std::move(flux);
     }
 }

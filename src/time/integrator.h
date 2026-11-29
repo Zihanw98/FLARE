@@ -6,6 +6,7 @@
 #include "hydro/spatial.h"
 #include "source/source.h"
 #include "config/config.h"
+#include "hydro/faceflux.h"
 #include <string>
 #include <array>
 #include <vector>
@@ -219,6 +220,7 @@ namespace hd_time
      * @param[out] source_dt_limit Minimum independent source limit, or infinity if unrestricted.
      * @param[in,out] star_pressure_cache Optional stage-local star-pressure cache, updated
      * while solving faces. Integrators pass trial arrays to preserve rollback.
+     * @param[out] face_flux_callback Optional combined Godunov and transport flux per unit area and time.
      * @note SourceKind::Transport entries supply face fluxes, not cell sources;
      * their rates are added to the hydro rate for joint explicit timestep selection.
      * @return Pair {target timestep, RHS}, limited by combined transport/hydro rates and sources.
@@ -237,6 +239,7 @@ namespace hd_time
         double cfl,
         double& hydro_inverse_dt,
         double& source_dt_limit,
-        hydro::StarPressureCache* star_pressure_cache = nullptr
+        hydro::StarPressureCache* star_pressure_cache = nullptr,
+        std::array<hydro::FaceFlux, hd_core::NDIM>* face_flux_callback = nullptr
     );
 }

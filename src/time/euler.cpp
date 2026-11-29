@@ -34,7 +34,17 @@ namespace hd_time
         double source_dt_limit;
         // Keep caller history unchanged if the RHS or state validation fails.
         hydro::StarPressureCache trial_pressure;
+        std::array<hydro::FaceFlux, hd_core::NDIM> face_flux;
+        bool has_stage_source = false;
         if (star_pressure_cache) trial_pressure = *star_pressure_cache;
+        for(const auto& source:source_list)
+        {
+            if(source.stage_update)
+            {
+                has_stage_source = true;
+                break;
+            }
+        }
         auto [dt_rhs, rhs] = evaluate_RHS(
             mesh,
             time,
@@ -45,16 +55,55 @@ namespace hd_time
             cfl,
             hydro_inverse_dt,
             source_dt_limit,
-            star_pressure_cache ? &trial_pressure : nullptr
+            star_pressure_cache ? &trial_pressure : nullptr,
+            has_stage_source? &face_flux : nullptr
         );
 
         const double dt = std::min(dt_limit,dt_rhs);
         if (!std::isfinite(dt) || dt <= 0.0 ||
             !std::isfinite(time + dt) || time + dt <= time)
             throw std::runtime_error("Euler time step cannot advance time");
+        if(has_stage_source)
+        {
+            std::array<std::vector<double>, hd_core::NDIM> transferred_mass;
 
-        add_scaled_rhs(mesh, rhs, dt);
-        mesh.synchronize_dual_energy();
+            for (int d = 0; d < hd_core::NDIM; ++d)
+            {
+                const auto& field = face_flux[d];
+                auto& mass = transferred_mass[d];
+                mass.resize(field.faces.size());
+
+                for (std::size_t f = 0; f < field.faces.size(); ++f)
+                {
+                    const auto local = field.coordinates(f);
+                    const auto storage = hd_core::Index_add_offset(local, mesh.nghost);
+                    const double area = mesh.face_area[d].at(storage);
+
+                    mass[f] = dt * area * field.faces[f][hd_core::RHO];
+                }
+            }
+
+            auto candidate = mesh;
+            for (const auto flat : candidate.active_to_storage)
+                candidate.cells[flat].U += dt * rhs[flat];
+
+            hd_source::apply_stage_sources(
+                source_list, mesh, candidate,
+                {&mesh}, {time}, {1.0},
+                transferred_mass, dt, cfg
+            );
+
+            candidate.synchronize_dual_energy();
+            for (const auto flat : candidate.active_to_storage)
+                hd_microphysics::refresh_thermodynamics(candidate.cells[flat]);
+
+            mesh.cells.swap(candidate.cells);
+        }
+        else
+        {
+            add_scaled_rhs(mesh, rhs, dt);
+            mesh.synchronize_dual_energy();
+        }
         if (star_pressure_cache) star_pressure_cache->swap(trial_pressure);
         return dt;
     }

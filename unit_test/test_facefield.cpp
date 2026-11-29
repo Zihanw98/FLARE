@@ -1,5 +1,5 @@
 #include "test_support.h"
-#include "hydro/facefield.h"
+#include "hydro/faceflux.h"
 #include <limits>
 #include <type_traits>
 

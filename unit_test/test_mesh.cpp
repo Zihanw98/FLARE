@@ -1,7 +1,7 @@
 #include "test_support.h"
 #include "core/mesh.h"
 #include "config/config.h"
-#include "hydro/facefield.h"
+#include "hydro/faceflux.h"
 #include <limits>
 
 namespace

@@ -32,7 +32,8 @@ void compute_hydro_rhs(
     const Reconstructor& reconstructor,
     const Limiter& limiter,
     const double limiter_beta,
-    hydro::StarPressureCache* star_pressure_cache
+    hydro::StarPressureCache* star_pressure_cache,
+    std::array<FaceFlux, hd_core::NDIM>* face_flux_callback
 )
 {
     performance::Scope timer(performance::Section::Hydro);
@@ -45,7 +46,7 @@ void compute_hydro_rhs(
     switch (scheme)
     {
         case SpatialScheme::Godunov:
-            compute_godunov_rhs(mesh, solver, rhs,reconstructor,limiter,limiter_beta,star_pressure_cache);
+            compute_godunov_rhs(mesh, solver, rhs,reconstructor,limiter,limiter_beta,star_pressure_cache,face_flux_callback);
             return;
     }
 
