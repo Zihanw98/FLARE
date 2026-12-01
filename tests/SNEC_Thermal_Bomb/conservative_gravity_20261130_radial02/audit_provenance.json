@@ -1,0 +1,10 @@
+{
+  "production_manifest_sha256": "a35f3796f5d9a5a08da1a89be6d8df03dda378b1b2d5699ce92fd9b45479193c",
+  "validation_source_sha256": {
+    "unit_test/check_spherical_gravity_energy.cpp": "cc2314146c6cb73631b893940d6e610fbf57f20c82aaca3917122a49940335c6",
+    "unit_test/compare_snec_conservative.py": "0c62c92a4153ca1a4055a1d098544278b29d5e81c06ff5f21fc664fb68633b9f",
+    "unit_test/compare_snec_thermal_bomb.py": "10b28eca4becd7de0d6575aec761e59b35001ed6b3c698a8ea29c0a7bcf08ac4",
+    "unit_test/snec_thermal_bomb.cpp": "b870d67815ce897777d945b11e517c4807b6599f24c9215fd0afb84279f9c2ea"
+  },
+  "audit_executable_sha256": "3cbd7fdd1e900f0f2197bbd4c1e10559e69a4c1f9c79355d07929a10fc734cef"
+}

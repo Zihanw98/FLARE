@@ -128,3 +128,48 @@ Prescribed identical heating does not imply bitwise identical numerical deposite
 energy. Mesh dependence, discrete heating quadrature, reconstruction/artificial
 viscosity, geometry, gravity work and outer boundaries are separate differences.
 Use the resolution results before assigning a speed difference to a Riemann solver.
+
+## Conservative-gravity Euler comparison (2026-11-30)
+
+`gravity_type=1` currently supports global Euler only. The runner now accepts
+`--integrator euler --gravity-type 1`; `--legacy-control` adds legacy-gravity
+Exact/HLL runs with the **same Euler integrator**, keeping gravity and temporal
+accuracy comparisons separate. Defaults remain RK2 and gravity_type=0.
+The case adapter accepts Euler as well as RK2; no framework or SNEC source change
+is required. The matched ideal-gas physics and bomb are unchanged.
+
+```bash
+python3 unit_test/compare_snec_thermal_bomb.py run \
+  --output tests/SNEC_Thermal_Bomb/conservative_new_radial02 \
+  --radial-cap 0.02 --integrator euler --gravity-type 1 \
+  --legacy-control --hydro-only
+python3 unit_test/compare_snec_conservative.py \
+  --output tests/SNEC_Thermal_Bomb/conservative_new_radial02 --audit
+```
+
+Repeat with a fresh directory and `--radial-cap 0.01` for the common-grid
+resolution check. Run these production commands sequentially because the SNEC
+private build directory is shared. Each command rebuilds SNEC from the same
+unchanged original source. The audit links to the current case build, checks
+framework hashes against the run manifest, and refuses to overwrite audit runs.
+Omit `--audit` to regenerate the additional figures without rerunning simulations.
+
+The additional analysis produces `shock_comparison.csv`, `shock_comparison.png`,
+`profiles_over_time.png`, `profile_metrics.json`, `energy_audit_summary.json`,
+and `energy_balance.png` below `comparison/`. Profile plots near 10/30/100 s use
+the nearest saved frame and show its actual time in the legend. The final profile
+L1 metric uses exact overlaps of piecewise-constant radial shells, weighted by
+volume, from the inner boundary to 1.2 times SNEC's final shock radius; no shock
+alignment is applied. Average shock speed is reported over 30–100 s, avoiding a
+noisy derivative of a shock location that advances in discrete grid steps.
+
+`check_spherical_gravity_energy.cpp` now integrates the actual explicit thermal
+source rate at every accepted Euler step, including the mass-following bomb. Its
+balance includes **gas + gravitational energy - actual injected energy + net
+boundary energy out**, and reports dual-energy synchronization separately. Audit
+snapshots are compared byte-for-byte to their production counterparts. This is a
+stronger FLARE energy check than the original log-based diagnostic, which still
+appears in `summary.json` and omits boundary fluxes. SNEC's heating diagnostic
+remains a reconstruction from finite-precision logs.
+
+Results and limitations: [CONSERVATIVE_GRAVITY_20261130.md](CONSERVATIVE_GRAVITY_20261130.md).

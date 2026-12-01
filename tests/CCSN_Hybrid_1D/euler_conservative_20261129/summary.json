@@ -1,0 +1,53 @@
+[
+  {
+    "cfl": 0.35,
+    "status": "rejected_negative_thermal_energy",
+    "audit": "FAILED attempted_step=1 time=0 dt=3.6148876996371418e-06 negative_cells=1 raw_balance_residual=8.7620009487775216e+34 raw_relative_residual=1.7362795518372954e-17 accepted_relative_residual=0 error=Nuclear requires nonnegative thermal energy (u >= u_cold, P >= P_cold)",
+    "failed_cell": {
+      "cell": 293.0,
+      "radius": 33750740.1404979,
+      "rho0": 998.0716781772912,
+      "rho_candidate": 1017.1673015217385,
+      "thermal_initial": 7.979437847259546e+16,
+      "thermal_ordinary": 5.3447994784691405e+17,
+      "thermal_corrected": -1.4107796555098931e+17,
+      "gravity_correction": -6.755579133979034e+17,
+      "mass_left": 1.1084717767691416e+23,
+      "mass_right": 2.211413468738236e+19
+    }
+  },
+  {
+    "cfl": 0.1,
+    "status": "rejected_negative_thermal_energy",
+    "audit": "FAILED attempted_step=2 time=1.0328250570391836e-06 dt=1.0328241669681308e-06 negative_cells=1 raw_balance_residual=1.4960305377477169e+35 raw_relative_residual=2.9645365788027244e-17 accepted_relative_residual=4.4886041747497488e-17 error=Nuclear requires nonnegative thermal energy (u >= u_cold, P >= P_cold)",
+    "failed_cell": {
+      "cell": 293.0,
+      "radius": 33750740.1404979,
+      "rho0": 1003.527570561419,
+      "rho_candidate": 1008.9971227549103,
+      "thermal_initial": 1.7055586182866944e+16,
+      "thermal_ordinary": 1.474711782069801e+17,
+      "thermal_corrected": -4.601630727243981e+16,
+      "gravity_correction": -1.934874854794199e+17,
+      "mass_left": 3.1754409681845104e+22,
+      "mass_right": 1.0828524152086841e+19
+    }
+  },
+  {
+    "cfl": 0.02,
+    "status": "rejected_negative_thermal_energy",
+    "audit": "FAILED attempted_step=7 time=1.2393895821078019e-06 dt=2.0656483350353057e-07 negative_cells=1 raw_balance_residual=3.4561225977540129e+35 raw_relative_residual=6.8486582348068796e-17 accepted_relative_residual=-1.9542790949280352e-16 error=Nuclear requires nonnegative thermal energy (u >= u_cold, P >= P_cold)",
+    "failed_cell": {
+      "cell": 293.0,
+      "radius": 33750740.1404979,
+      "rho0": 1004.6269451888534,
+      "rho_candidate": 1005.7214013519267,
+      "thermal_initial": 4450061800448000.0,
+      "thermal_ordinary": 3.056226377007309e+16,
+      "thermal_corrected": -8154051579959296.0,
+      "gravity_correction": -3.871631535003238e+16,
+      "mass_left": 6.354231867429275e+21,
+      "mass_right": 2.348421212300679e+18
+    }
+  }
+]

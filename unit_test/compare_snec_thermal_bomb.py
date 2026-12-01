@@ -140,7 +140,7 @@ def setup_snec(work, source, tend, radiation=0, eos=1, radial_cap=0):
     (work / "parameters").write_text(snec_parameters(tend, radiation, eos, len(grid)))
 
 
-def export_initial(snec, flare, tend, solver="exact", refine=1):
+def export_initial(snec, flare, tend, solver="exact", refine=1, integrator="rk2", gravity_type=0):
     """SNEC already interpolated rho/T in mass and reintegrated radius.
 
     Import full precision xg data instead of rounded *_initial.dat. This avoids
@@ -183,6 +183,7 @@ geometry = spherical
 gamma = 1.4
 equation_of_state = IdealGas_Default
 spherical_gravity_enabled = true
+gravity_type = {gravity_type}
 spherical_self_gravity_enabled = true
 spherical_gravity_central_mass = {m[0]:.17e}
 constant_gravity_enabled = false
@@ -198,7 +199,7 @@ riemann_tolerance = 1e-10
 riemann_max_iterations = 200
 reconstructor = PLM
 limiter = minmod
-time_integrator = rk2
+time_integrator = {integrator}
 output_step_every = 100
 output_directory = output
 output_suffix = shock
@@ -234,14 +235,23 @@ def run(args):
     run_checked([build / "snec"], probe, probe / "run.log")
     if 'tend reached' not in (probe / 'run.log').read_text():
         raise RuntimeError(f"SNEC initialization failed: {probe / 'run.log'}")
-    model = export_initial(probe, output / "flare_exact", args.t_end)
+    model = export_initial(probe, output / "flare_exact", args.t_end,
+                           integrator=args.integrator, gravity_type=args.gravity_type)
     initial_shells=np.loadtxt(output/'flare_exact/initial_shells.dat',skiprows=1)
     model['max_initial_dr_over_r']=float(np.max(initial_shells[:,1]/initial_shells[:,0]-1))
     if args.radial_cap:
         assert model['max_initial_dr_over_r'] <= args.radial_cap*(1+1e-7)
-    export_initial(probe, output / "flare_hll", args.t_end, 'hll')
+    export_initial(probe, output / "flare_hll", args.t_end, 'hll',
+                   integrator=args.integrator, gravity_type=args.gravity_type)
     if args.refine:
-        export_initial(probe, output / "flare_exact_2x", args.t_end, refine=2)
+        export_initial(probe, output / "flare_exact_2x", args.t_end, refine=2,
+                       integrator=args.integrator, gravity_type=args.gravity_type)
+    flare_names = ['flare_exact','flare_hll']+(['flare_exact_2x'] if args.refine else [])
+    if args.legacy_control:
+        for solver in ('exact','hll'):
+            name = f'flare_{solver}_legacy'
+            export_initial(probe, output/name, args.t_end, solver, integrator=args.integrator, gravity_type=0)
+            flare_names.append(name)
     variants = [('snec_ideal',0,1),('snec_paczynski_rad',1,2)]
     if args.hydro_only:
         variants = variants[:1]
@@ -250,7 +260,7 @@ def run(args):
         work = output / name
         setup_snec(work,source,args.t_end,rad,eos,radial_cap=args.radial_cap)
         jobs.append((name,launch([build/'snec'],work,work/'run.log'),time.monotonic()))
-    for name in ['flare_exact','flare_hll']+(['flare_exact_2x'] if args.refine else []):
+    for name in flare_names:
         work = output/name
         jobs.append((name,launch([CASE/'flare','-par','parameters.txt','--performance-file','performance.json'],work,work/'run.log'),time.monotonic()))
     manifest = dict(flare_head=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),
@@ -259,7 +269,8 @@ def run(args):
                             ('snec_input13.short','snec_input13.iso.dat','GridPattern.dat')},
                     adapter_sha256=digest(ROOT/'unit_test/snec_thermal_bomb.cpp'),
                     runner_sha256=digest(Path(__file__)),
-                    t_end=args.t_end, radial_cap=args.radial_cap, model=model, results={})
+                    t_end=args.t_end, radial_cap=args.radial_cap, integrator=args.integrator,
+                    gravity_type=args.gravity_type, legacy_control=args.legacy_control, model=model, results={})
     (output/'manifest.json').write_text(json.dumps(manifest,indent=2))
     while jobs:
         for name,proc,start in jobs[:]:
@@ -325,7 +336,7 @@ def shock(frame):
 def injected_history(work, snec, tend):
     """Reconstruct accepted time quadrature from the unmodified runtime logs.
 
-    SNEC evaluates heating at the beginning of its step, FLARE uses RK2.
+    SNEC and FLARE Euler use step-start heating; FLARE RK2 uses trapezoids.
     SNEC log times have six significant decimals, so this is an audit estimate.
     """
     log=(work/'run.log').read_text()
@@ -341,7 +352,11 @@ def injected_history(work, snec, tend):
         a=np.array([[float(t),float(dt)] for t,dt in re.findall(
             r'time = ([\deE+.\-]+), dt = ([\deE+.\-]+)',log)])
         ends,dt=a.T
-        increments=.5*(power(ends)+power(ends-dt))*dt
+        match=re.search(r'^time_integrator\s*=\s*(\w+)',(work/'parameters.txt').read_text(),re.M)
+        if not match or match[1].lower() not in ('euler','rk2'):
+            raise ValueError('Heating audit requires Euler or RK2')
+        increments=(power(ends-dt) if match[1].lower()=='euler'
+                    else .5*(power(ends)+power(ends-dt)))*dt
     return ends,np.cumsum(increments)
 
 
@@ -446,7 +461,13 @@ if __name__=='__main__':
     p.add_argument('--radial-cap',type=float,default=0.02,help='maximum initial dr/r in both codes; 0 uses native SNEC mass grid')
     p.add_argument('--refine',action='store_true',help='also split each FLARE shell into two equal-volume shells')
     p.add_argument('--hydro-only',action='store_true')
+    p.add_argument('--integrator',choices=['euler','rk2'],default='rk2')
+    p.add_argument('--gravity-type',type=int,choices=[0,1],default=0)
+    p.add_argument('--legacy-control',action='store_true',help='also run gravity_type=0 with the same integrator')
     a=p.parse_args()
     if a.t_end<=.1: p.error('t-end must exceed the 0.1 s bomb duration')
     if a.radial_cap<0: p.error('radial-cap must be nonnegative')
+    if a.command=='run' and a.gravity_type==1 and a.integrator!='euler':
+        p.error('gravity-type=1 currently requires --integrator euler')
+    if a.legacy_control and a.gravity_type!=1: p.error('legacy-control requires gravity-type=1')
     run(a) if a.command=='run' else analyze(a)

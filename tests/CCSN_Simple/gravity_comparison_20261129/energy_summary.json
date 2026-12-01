@@ -1,0 +1,60 @@
+{
+  "exit_codes": {
+    "audit_old": 0,
+    "audit_new": 0,
+    "current_new_euler": 0
+  },
+  "audit_driver_sha256": "3d59b828d210d6f489eb1881b247ac36be0d73454597c4ae1e200ef1756ebbc5",
+  "audit_old": {
+    "steps": 8851,
+    "time": 100.0,
+    "last": {
+      "step": 8851.0,
+      "time": 100.0,
+      "gas_energy": 63.699570219691864,
+      "potential_energy": -0.010266355368007534,
+      "boundary_energy_out": 358.0540810355039,
+      "balance_residual": 0.00019416628431812022,
+      "raw_step_residual": -3.739535235153723e-12,
+      "sync_energy_added": 0.0,
+      "min_internal_from_total": 1.9327412717317148e-09,
+      "min_pressure": 1.2884941811544767e-09
+    },
+    "injection_energy_code": 421.81735258347027,
+    "unit_energy_erg": 3.793110904993858e+48,
+    "max_relative_balance": 4.670002324082164e-07,
+    "final_relative_balance": 4.603089065182498e-07,
+    "final_balance_erg": 7.364942504291997e+44,
+    "max_raw_step_relative_residual": 6.836484377946033e-10,
+    "final_sync_energy_erg": 0.0,
+    "minimum_internal_from_total": 3.296714930469844e-22,
+    "minimum_pressure": 2.1978099536465627e-22,
+    "production_output_mismatches": []
+  },
+  "audit_new": {
+    "steps": 8851,
+    "time": 100.0,
+    "last": {
+      "step": 8851.0,
+      "time": 100.0,
+      "gas_energy": 63.699579840143784,
+      "potential_energy": -0.010266358651075622,
+      "boundary_energy_out": 358.0538772520508,
+      "balance_residual": 1.1590728377086634e-13,
+      "raw_step_residual": 2.6912608426521434e-16,
+      "sync_energy_added": 0.0,
+      "min_internal_from_total": 1.9327413518097563e-09,
+      "min_pressure": 1.2884942345398377e-09
+    },
+    "injection_energy_code": 421.81735258347027,
+    "unit_energy_erg": 3.793110904993858e+48,
+    "max_relative_balance": 6.847278833975305e-16,
+    "final_relative_balance": 2.747807387746817e-16,
+    "final_balance_erg": 4.3964918203949074e+35,
+    "max_raw_step_relative_residual": 1.3860379760778555e-16,
+    "final_sync_energy_erg": 0.0,
+    "minimum_internal_from_total": 3.296714930469844e-22,
+    "minimum_pressure": 2.1978099536465627e-22,
+    "production_output_mismatches": []
+  }
+}

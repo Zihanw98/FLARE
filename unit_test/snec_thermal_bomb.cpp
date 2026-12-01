@@ -25,8 +25,9 @@ void initialize(hd_core::MeshBlock& mesh, const config::SimulationConfig& cfg) {
         !cfg.spherical_gravity_enabled || !cfg.spherical_self_gravity_enabled ||
         cfg.constant_heating_enabled || cfg.constant_gravity_enabled ||
         mesh.bc_lower[0] != boundary::BoundaryCondition::Reflective ||
-        mesh.bc_upper[0] != boundary::BoundaryCondition::User || cfg.time_integrator != "rk2")
-        throw std::invalid_argument("SNEC comparison requires spherical ideal-gas RK2, self gravity, reflective/user boundaries");
+        mesh.bc_upper[0] != boundary::BoundaryCondition::User ||
+        (cfg.time_integrator != "rk2" && cfg.time_integrator != "euler"))
+        throw std::invalid_argument("SNEC comparison requires spherical ideal-gas Euler/RK2, self gravity, reflective/user boundaries");
     std::ifstream input("initial_shells.dat");
     int n;
     if (!(input >> n) || n != mesh.nactive[0]) throw std::runtime_error("Invalid initial_shells.dat count");

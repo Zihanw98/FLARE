@@ -4,6 +4,7 @@
  */
 #include "source.h"
 #include "user/user_api.h"
+#include "utils.h"
 
 namespace hd_source
 {
@@ -34,10 +35,18 @@ namespace hd_source
         const hd_user::UserHooks& hooks
     )
     {
+        if (cfg.gravity_type != 0 && cfg.gravity_type != 1)
+            throw std::invalid_argument("gravity_type must be 0 (legacy) or 1 (conservative)");
+        if (cfg.gravity_type == 1
+            && (cfg.constant_gravity_enabled || cfg.spherical_gravity_enabled)
+            && !utils::iequals(cfg.time_integrator, "euler"))
+            throw std::invalid_argument("gravity_type=1 currently requires time_integrator=euler");
         SourceList sources;
         if(cfg.constant_gravity_enabled)
         {
             sources.push_back(make_constant_gravity({cfg.gravity}));
+            // The ordinary RHS already contains the legacy rho*v*g work.
+            if (cfg.gravity_type == 0) sources.back().stage_update = {};
         }
         if(mesh.geometry != hd_core::Geometry::Cartesian)
         {
@@ -61,6 +70,7 @@ namespace hd_source
                 cfg.spherical_central_mass,
                 cfg.spherical_self_gravity_enabled
             }));
+            if (cfg.gravity_type == 0) sources.back().stage_update = {};
         }
         return sources;
     }

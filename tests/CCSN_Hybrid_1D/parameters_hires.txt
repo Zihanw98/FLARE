@@ -7,6 +7,7 @@ x_lower = 0
 x_upper = 1e10
 gamma = 1.3333333333333333
 spherical_gravity_enabled = true
+gravity_type = 0 # 0: legacy; 1: conservative (requires time_integrator=euler)
 spherical_self_gravity_enabled = true
 spherical_gravity_central_mass = 0
 constant_gravity_enabled = false

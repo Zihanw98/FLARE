@@ -33,6 +33,13 @@ SETTINGS := $(BUILD_DIR)/.build-settings
 vpath test_%.cpp $(UNIT_DIR)
 
 .PHONY: test check python-check FORCE
+.PHONY: ccsn-euler-gravity-audit
+ccsn-euler-gravity-audit: $(BUILD_DIR)/check_ccsn_euler_gravity
+
+$(BUILD_DIR)/check_ccsn_euler_gravity: $(UNIT_DIR)/check_ccsn_euler_gravity.cpp $(ROOT)/tests/CCSN_Hybrid_1D/user_problem.cpp $(ROOT)/tests/CCSN_Hybrid_1D/user_config.h $(LIBRARY)
+	@test "$(NDIM)" = 1 || { echo "CCSN audit requires NDIM=1"; exit 1; }
+	$(CXX) $(FLAGS) $(UNIT_DIR)/check_ccsn_euler_gravity.cpp $(ROOT)/tests/CCSN_Hybrid_1D/user_problem.cpp $(LIBRARY) $(LDFLAGS) $(LDLIBS) -o "$@"
+
 python-check:
 	cd "$(ROOT)" && $(PYTHON) -m unittest discover -s unit_test -p 'test_*.py'
 

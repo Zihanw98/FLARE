@@ -1,0 +1,50 @@
+{
+  "flare_exact": {
+    "steps": 25846,
+    "final_time_s": 100.0,
+    "max_abs_balance_over_bomb": 9.50332301979099e-16,
+    "final_balance_over_bomb": -7.190114204494517e-16,
+    "injected_energy_over_bomb": 1.0022257852601895,
+    "boundary_energy_out_over_bomb": -0.00017487950581208397,
+    "sync_energy_added_over_bomb": 0.0,
+    "min_internal_from_total": 147.16805571474896,
+    "min_pressure": 58.86722228589957,
+    "production_output_mismatches": []
+  },
+  "flare_hll": {
+    "steps": 24504,
+    "final_time_s": 100.0,
+    "max_abs_balance_over_bomb": 1.043834210251933e-15,
+    "final_balance_over_bomb": -4.299870835974154e-17,
+    "injected_energy_over_bomb": 1.002221865226981,
+    "boundary_energy_out_over_bomb": -0.0002991834534644596,
+    "sync_energy_added_over_bomb": 0.0,
+    "min_internal_from_total": 147.16805571475908,
+    "min_pressure": 58.867222285903615,
+    "production_output_mismatches": []
+  },
+  "flare_exact_legacy": {
+    "steps": 25862,
+    "final_time_s": 100.0,
+    "max_abs_balance_over_bomb": 0.002084940345824636,
+    "final_balance_over_bomb": 0.002084940345824636,
+    "injected_energy_over_bomb": 1.0022257865885988,
+    "boundary_energy_out_over_bomb": -0.00017487588760503657,
+    "sync_energy_added_over_bomb": 0.0,
+    "min_internal_from_total": 147.1680557417015,
+    "min_pressure": 58.86722229668059,
+    "production_output_mismatches": []
+  },
+  "flare_hll_legacy": {
+    "steps": 24505,
+    "final_time_s": 100.0,
+    "max_abs_balance_over_bomb": 0.0019819779137380386,
+    "final_balance_over_bomb": 0.0019819779137380386,
+    "injected_energy_over_bomb": 1.0022218653616826,
+    "boundary_energy_out_over_bomb": -0.00029919230332081084,
+    "sync_energy_added_over_bomb": 0.0,
+    "min_internal_from_total": 147.1680557417105,
+    "min_pressure": 58.86722229668419,
+    "production_output_mismatches": []
+  }
+}

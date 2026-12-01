@@ -282,3 +282,59 @@ Exact 的能量漂移仅比 HLL 小约 4.24%，仍相当于初始引力势能绝
 交付数据逐字节相同，无需修补任何快照。全部 457 个 Exact 快照的时间均与完整
 运行日志相符，两个已完成 Exact 运行的日志也逐字节一致。记录见
 `analysis/output_audit.json`。中断、失败及前段复核的耗时不计入上表完整运行时间。
+
+## 2026-11-29 Euler 守恒引力检查（未完成坍缩）
+
+检查提交 `b5798637e9a53479bc7366f186deba4f13f8e5d3`，未修改求解器源码。
+默认 768 单元 Nuclear/PCM/HLL 初态，时间积分改为 Euler，目标仍为 10.4 ms。
+配置、日志、初始/已接受快照和诊断在 `euler_conservative_20261129/`。
+
+代码检查：Godunov 与 transport 的实际质量通量均进入过面质量；旧的
+`dt * momentum * g` 先在普通 RHS 加入，再由阶段修正减去，没有重复做功。
+球壳势差采用新旧密度平均，对应分段常密度球壳的体积平均势；双能量同步和
+EoS 检查位于修正之后。`source`、`transport`、`integrator` 的 NDIM=1 单元测试通过。
+封闭球壳 32 步 HLL/Euler 测试的气体能变化为 0.378494（代码单位），
+气体能加势能残差为 -8.67e-15。
+
+真实 CCSN 运行均因负热内能退出：
+
+| CFL | 首个失败的尝试步 | 失败前已接受时间 (s) | 失败步 dt (s) |
+|---|---:|---:|---:|
+| 0.35 | 1 | 0 | 3.614887700e-6 |
+| 0.1 | 2 | 1.032825057e-6 | 1.032824167e-6 |
+| 0.02 | 7 | 1.239389582e-6 | 2.065648335e-7 |
+
+三次均在活动单元索引 293（从零计数），体积中心半径 337.5074 km 附近失败。
+CFL=0.35 的该单元初态密度为 998.0717 g/cm^3，更新后为 1017.1673 g/cm^3。
+热内能密度按 `E - kinetic - u_cold(rho)` 计算，单位 erg/cm^3：
+
+- 初始：7.97944e16。
+- 普通 RHS 更新后、引力修正前：5.34480e17。
+- 引力能量修正：-6.75558e17。
+- 修正后：-1.41078e17，明显超出舍入误差容差。
+
+初始速度为零，但 HLL 在核表面陡峭密度梯度处有向外的数值质量通量；
+守恒做功按该通量扣除上升势能所需的气体能。这里全局守恒并未保证单元
+满足 Nuclear EoS 的非负热能约束。减小 CFL 只推迟到更多步，未消除失败。
+尚需解决这一局部热力学正性问题；未通过加能量下限掩盖它。
+
+独立诊断以 `-G integral M(<r) dm/r` 计算球壳引力能，使用实际面通量核对
+边界气体能及势能输运。CFL=0.35 的**未接受候选状态**单步平衡残差为
+8.76200e34 erg，相对初始总能量绝对值 5.04642e51 erg 为 1.73628e-17。
+CFL=0.02 的六个已接受步骤累计相对残差为 -1.95428e-16。
+这些数据支持全局守恒实现，但不构成完整坍缩或反弹验证。
+
+复现默认失败运行（使用新的输出目录以免覆盖原始记录）：
+
+```bash
+make -C tests/CCSN_Hybrid_1D -j4
+# 复制 euler_conservative_20261129/parameters.txt 并修改 output_directory 后：
+tests/CCSN_Hybrid_1D/flare -par /path/to/new_parameters.txt
+make -C unit_test -j4 check NDIM=1 TESTS='source transport integrator'
+make -C unit_test ccsn-euler-gravity-audit NDIM=1
+unit_test/build/ndim1/check_ccsn_euler_gravity \
+  tests/CCSN_Hybrid_1D/euler_conservative_20261129/parameters.txt \
+  tests/CCSN_Hybrid_1D/euler_conservative_20261129/audit_new
+```
+
+诊断驱动位于 `unit_test/`；不改变生产 Euler 更新、不跳过 EoS 检查。

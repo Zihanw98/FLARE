@@ -1,0 +1,432 @@
+{
+  "02": {
+    "model": {
+      "active_cells": 1532,
+      "inner_radius_cm": 1461624498.900409,
+      "outer_radius_cm": 109039831363267.84,
+      "excised_mass_g": 2.98735784e+33,
+      "envelope_mass_g": 2.1316822289999986e+34,
+      "bomb_cells_snec": 14,
+      "bomb_support_mass_msun": 0.10367322472381196,
+      "bomb_energy_erg": 1.6e+51,
+      "bomb_duration_s": 0.1,
+      "gamma": 1.4,
+      "max_initial_dr_over_r": 0.0199393638638945
+    },
+    "summary": {
+      "flare_hll": {
+        "final_time_s": 100.0,
+        "shock_radius_cm": 100736954649.30205,
+        "shock_mass_msun": 5.17476241776235,
+        "shock_bracket_cm": [
+          99928708379.23514,
+          101593243370.62747
+        ],
+        "energy_residual_over_bomb": 0.0025210487310455146,
+        "mass_change": 1.0665066849657734e-06,
+        "max_speed_cms": 1006179441.2808491,
+        "finite_positive": true,
+        "injected_energy_over_nominal": 1.0022218652390553,
+        "energy_residual_after_actual_heating_over_bomb": 0.000299183491990096,
+        "initial_max_relative_errors": {
+          "rho": 0.0,
+          "p": 2.220446049250313e-16,
+          "r": 0.0,
+          "m": 8.244516180866412e-13
+        },
+        "shock_radius_vs_snec_ideal_percent": -0.5786894514919982
+      },
+      "flare_hll_legacy": {
+        "final_time_s": 100.0,
+        "shock_radius_cm": 100736954649.30205,
+        "shock_mass_msun": 5.174459666467121,
+        "shock_bracket_cm": [
+          99928708379.23514,
+          101593243370.62747
+        ],
+        "energy_residual_over_bomb": 0.00601546157340321,
+        "mass_change": 1.0665337499826677e-06,
+        "max_speed_cms": 1010091378.2254674,
+        "finite_positive": true,
+        "injected_energy_over_nominal": 1.0022218653181194,
+        "energy_residual_after_actual_heating_over_bomb": 0.0037935962552837488,
+        "initial_max_relative_errors": {
+          "rho": 0.0,
+          "p": 2.220446049250313e-16,
+          "r": 0.0,
+          "m": 8.244516180866412e-13
+        },
+        "shock_radius_vs_snec_ideal_percent": -0.5786894514919982
+      },
+      "flare_exact": {
+        "final_time_s": 100.0,
+        "shock_radius_cm": 100736954649.30205,
+        "shock_mass_msun": 5.174768680784204,
+        "shock_bracket_cm": [
+          99928708379.23514,
+          101593243370.62747
+        ],
+        "energy_residual_over_bomb": 0.0024006647930890556,
+        "mass_change": 5.898033270668179e-07,
+        "max_speed_cms": 1005479263.6117826,
+        "finite_positive": true,
+        "injected_energy_over_nominal": 1.002225785176102,
+        "energy_residual_after_actual_heating_over_bomb": 0.00017487961698692267,
+        "initial_max_relative_errors": {
+          "rho": 0.0,
+          "p": 2.220446049250313e-16,
+          "r": 0.0,
+          "m": 8.244516180866412e-13
+        },
+        "shock_radius_vs_snec_ideal_percent": -0.5786894514919982
+      },
+      "snec_ideal": {
+        "final_time_s": 100.0,
+        "shock_radius_cm": 101323301909.35487,
+        "shock_mass_msun": 5.175310431141771,
+        "shock_bracket_cm": [
+          101049801987.57,
+          101877465281.2858
+        ],
+        "energy_residual_over_bomb": 0.018492230100120372,
+        "mass_change": 0.0,
+        "max_speed_cms": 1059351388.3146199,
+        "finite_positive": true,
+        "injected_energy_over_nominal": 1.0096832770103743,
+        "energy_residual_after_actual_heating_over_bomb": 0.008808953089746163,
+        "shock_radius_vs_snec_ideal_percent": 0.0
+      },
+      "flare_exact_legacy": {
+        "final_time_s": 100.0,
+        "shock_radius_cm": 100736954649.30205,
+        "shock_mass_msun": 5.174465832070088,
+        "shock_bracket_cm": [
+          99928708379.23514,
+          101593243370.62747
+        ],
+        "energy_residual_over_bomb": 0.006077333304758794,
+        "mass_change": 5.897923689435203e-07,
+        "max_speed_cms": 1009553637.4555166,
+        "finite_positive": true,
+        "injected_energy_over_nominal": 1.0022257864854656,
+        "energy_residual_after_actual_heating_over_bomb": 0.003851546819293228,
+        "initial_max_relative_errors": {
+          "rho": 0.0,
+          "p": 2.220446049250313e-16,
+          "r": 0.0,
+          "m": 8.244516180866412e-13
+        },
+        "shock_radius_vs_snec_ideal_percent": -0.5786894514919982
+      }
+    },
+    "energy_audit": {
+      "flare_exact": {
+        "steps": 25823,
+        "final_time_s": 100.0,
+        "max_abs_balance_over_bomb": 2.183705629977157e-15,
+        "final_balance_over_bomb": 1.430416937297534e-15,
+        "injected_energy_over_bomb": 1.0022257852601895,
+        "boundary_energy_out_over_bomb": -0.00017487953289761573,
+        "sync_energy_added_over_bomb": 0.0,
+        "min_internal_from_total": 147.16805571472,
+        "min_pressure": 58.86722228588798,
+        "production_output_mismatches": []
+      },
+      "flare_hll": {
+        "steps": 24489,
+        "final_time_s": 100.0,
+        "max_abs_balance_over_bomb": 5.035818068442655e-15,
+        "final_balance_over_bomb": 4.930653774647721e-15,
+        "injected_energy_over_bomb": 1.002221865226981,
+        "boundary_energy_out_over_bomb": -0.0002991835040591381,
+        "sync_energy_added_over_bomb": 0.0,
+        "min_internal_from_total": 147.16805571472077,
+        "min_pressure": 58.867222285888296,
+        "production_output_mismatches": []
+      },
+      "flare_exact_legacy": {
+        "steps": 25839,
+        "final_time_s": 100.0,
+        "max_abs_balance_over_bomb": 0.0036766708007075592,
+        "final_balance_over_bomb": 0.0036766708007075592,
+        "injected_energy_over_bomb": 1.0022257865885988,
+        "boundary_energy_out_over_bomb": -0.00017487591545251103,
+        "sync_energy_added_over_bomb": 0.0,
+        "min_internal_from_total": 147.1680557416726,
+        "min_pressure": 58.86722229666902,
+        "production_output_mismatches": []
+      },
+      "flare_hll_legacy": {
+        "steps": 24491,
+        "final_time_s": 100.0,
+        "max_abs_balance_over_bomb": 0.0034944038578037556,
+        "final_balance_over_bomb": 0.0034944038578037556,
+        "injected_energy_over_bomb": 1.0022218653616826,
+        "boundary_energy_out_over_bomb": -0.0002991923539167232,
+        "sync_energy_added_over_bomb": 0.0,
+        "min_internal_from_total": 147.16805574167228,
+        "min_pressure": 58.8672222966689,
+        "production_output_mismatches": []
+      }
+    },
+    "profiles": {
+      "norm_definition": "Integral |f-F_snec| dV / integral |F_snec| dV on union radial faces, no shock alignment",
+      "norm_outer_radius_cm": 121587962291.22585,
+      "final_volume_weighted_profile_L1": {
+        "flare_exact": {
+          "rho": 0.12664556852839176,
+          "v": 0.07321891995651968,
+          "p": 0.070878791207168
+        },
+        "flare_hll": {
+          "rho": 0.12727669787219548,
+          "v": 0.07096488441509423,
+          "p": 0.06946479476274689
+        },
+        "flare_exact_legacy": {
+          "rho": 0.12552570619544354,
+          "v": 0.061912410071504165,
+          "p": 0.06674616780439545
+        },
+        "flare_hll_legacy": {
+          "rho": 0.12624894590333038,
+          "v": 0.060155279841067985,
+          "p": 0.06568753859795393
+        }
+      },
+      "mean_shock_speed_30_to_final_cms": {
+        "snec_ideal": 1037407080.0937418,
+        "flare_exact": 1027193344.7448783,
+        "flare_hll": 1028605381.2743378,
+        "flare_exact_legacy": 1027161277.3765377,
+        "flare_hll_legacy": 1028585012.7654343
+      },
+      "profiles": {
+        "snec_ideal_10": 10.013792407496009,
+        "flare_exact_10": 10.109364679062228,
+        "flare_hll_10": 10.004231593861704,
+        "snec_ideal_30": 30.011292407494274,
+        "flare_exact_30": 29.832096191367818,
+        "flare_hll_30": 29.917150779134037,
+        "snec_ideal_100": 100.0,
+        "flare_exact_100": 100.0,
+        "flare_hll_100": 100.0
+      }
+    }
+  },
+  "01": {
+    "model": {
+      "active_cells": 2196,
+      "inner_radius_cm": 1461624498.900409,
+      "outer_radius_cm": 109039840819140.06,
+      "excised_mass_g": 2.98735784e+33,
+      "envelope_mass_g": 2.131682228999998e+34,
+      "bomb_cells_snec": 14,
+      "bomb_support_mass_msun": 0.10367322472381196,
+      "bomb_energy_erg": 1.6e+51,
+      "bomb_duration_s": 0.1,
+      "gamma": 1.4,
+      "max_initial_dr_over_r": 0.009990742906626604
+    },
+    "summary": {
+      "flare_hll": {
+        "final_time_s": 100.0,
+        "shock_radius_cm": 100938990106.44923,
+        "shock_mass_msun": 5.1754550701928315,
+        "shock_bracket_cm": [
+          100514260401.19853,
+          101386416206.75204
+        ],
+        "energy_residual_over_bomb": 0.0025210486804455434,
+        "mass_change": 1.066506680746926e-06,
+        "max_speed_cms": 1029743918.2889607,
+        "finite_positive": true,
+        "injected_energy_over_nominal": 1.0022218652390553,
+        "energy_residual_after_actual_heating_over_bomb": 0.0002991834413901273,
+        "initial_max_relative_errors": {
+          "rho": 0.0,
+          "p": 2.220446049250313e-16,
+          "r": 0.0,
+          "m": 8.739675649849232e-13
+        },
+        "shock_radius_vs_snec_ideal_percent": -0.8493779942024826
+      },
+      "flare_hll_legacy": {
+        "final_time_s": 100.0,
+        "shock_radius_cm": 100938990106.44923,
+        "shock_mass_msun": 5.175344976273186,
+        "shock_bracket_cm": [
+          100514260401.19853,
+          101386416206.75204
+        ],
+        "energy_residual_over_bomb": 0.004503035578741624,
+        "mass_change": 1.0665337459858648e-06,
+        "max_speed_cms": 1031516130.054507,
+        "finite_positive": true,
+        "injected_energy_over_nominal": 1.0022218653181194,
+        "energy_residual_after_actual_heating_over_bomb": 0.002281170260622245,
+        "initial_max_relative_errors": {
+          "rho": 0.0,
+          "p": 2.220446049250313e-16,
+          "r": 0.0,
+          "m": 8.739675649849232e-13
+        },
+        "shock_radius_vs_snec_ideal_percent": -0.8493779942024826
+      },
+      "flare_exact": {
+        "final_time_s": 100.0,
+        "shock_radius_cm": 100938990106.44923,
+        "shock_mass_msun": 5.175452276642636,
+        "shock_bracket_cm": [
+          100514260401.19853,
+          101386416206.75204
+        ],
+        "energy_residual_over_bomb": 0.0024006647660010506,
+        "mass_change": 5.898033283990856e-07,
+        "max_speed_cms": 1029296507.7617655,
+        "finite_positive": true,
+        "injected_energy_over_nominal": 1.002225785176102,
+        "energy_residual_after_actual_heating_over_bomb": 0.00017487958989903518,
+        "initial_max_relative_errors": {
+          "rho": 0.0,
+          "p": 2.220446049250313e-16,
+          "r": 0.0,
+          "m": 8.739675649849232e-13
+        },
+        "shock_radius_vs_snec_ideal_percent": -0.8493779942024826
+      },
+      "flare_exact_legacy": {
+        "final_time_s": 100.0,
+        "shock_radius_cm": 100938990106.44923,
+        "shock_mass_msun": 5.175345229523895,
+        "shock_bracket_cm": [
+          100514260401.19853,
+          101386416206.75204
+        ],
+        "energy_residual_over_bomb": 0.004485602822028823,
+        "mass_change": 5.897923658348958e-07,
+        "max_speed_cms": 1031234228.1506062,
+        "finite_positive": true,
+        "injected_energy_over_nominal": 1.0022257864854656,
+        "energy_residual_after_actual_heating_over_bomb": 0.0022598163365632473,
+        "initial_max_relative_errors": {
+          "rho": 0.0,
+          "p": 2.220446049250313e-16,
+          "r": 0.0,
+          "m": 8.739675649849232e-13
+        },
+        "shock_radius_vs_snec_ideal_percent": -0.8493779942024826
+      },
+      "snec_ideal": {
+        "final_time_s": 100.0,
+        "shock_radius_cm": 101803688231.57474,
+        "shock_mass_msun": 5.17628395175911,
+        "shock_bracket_cm": [
+          101553492707.54523,
+          102196902652.90259
+        ],
+        "energy_residual_over_bomb": 0.019136307877362403,
+        "mass_change": 0.0,
+        "max_speed_cms": 1074925623.5099647,
+        "finite_positive": true,
+        "injected_energy_over_nominal": 1.0096832770103743,
+        "energy_residual_after_actual_heating_over_bomb": 0.00945303086698801,
+        "shock_radius_vs_snec_ideal_percent": 0.0
+      }
+    },
+    "energy_audit": {
+      "flare_exact": {
+        "steps": 25846,
+        "final_time_s": 100.0,
+        "max_abs_balance_over_bomb": 9.50332301979099e-16,
+        "final_balance_over_bomb": -7.190114204494517e-16,
+        "injected_energy_over_bomb": 1.0022257852601895,
+        "boundary_energy_out_over_bomb": -0.00017487950581208397,
+        "sync_energy_added_over_bomb": 0.0,
+        "min_internal_from_total": 147.16805571474896,
+        "min_pressure": 58.86722228589957,
+        "production_output_mismatches": []
+      },
+      "flare_hll": {
+        "steps": 24504,
+        "final_time_s": 100.0,
+        "max_abs_balance_over_bomb": 1.043834210251933e-15,
+        "final_balance_over_bomb": -4.299870835974154e-17,
+        "injected_energy_over_bomb": 1.002221865226981,
+        "boundary_energy_out_over_bomb": -0.0002991834534644596,
+        "sync_energy_added_over_bomb": 0.0,
+        "min_internal_from_total": 147.16805571475908,
+        "min_pressure": 58.867222285903615,
+        "production_output_mismatches": []
+      },
+      "flare_exact_legacy": {
+        "steps": 25862,
+        "final_time_s": 100.0,
+        "max_abs_balance_over_bomb": 0.002084940345824636,
+        "final_balance_over_bomb": 0.002084940345824636,
+        "injected_energy_over_bomb": 1.0022257865885988,
+        "boundary_energy_out_over_bomb": -0.00017487588760503657,
+        "sync_energy_added_over_bomb": 0.0,
+        "min_internal_from_total": 147.1680557417015,
+        "min_pressure": 58.86722229668059,
+        "production_output_mismatches": []
+      },
+      "flare_hll_legacy": {
+        "steps": 24505,
+        "final_time_s": 100.0,
+        "max_abs_balance_over_bomb": 0.0019819779137380386,
+        "final_balance_over_bomb": 0.0019819779137380386,
+        "injected_energy_over_bomb": 1.0022218653616826,
+        "boundary_energy_out_over_bomb": -0.00029919230332081084,
+        "sync_energy_added_over_bomb": 0.0,
+        "min_internal_from_total": 147.1680557417105,
+        "min_pressure": 58.86722229668419,
+        "production_output_mismatches": []
+      }
+    },
+    "profiles": {
+      "norm_definition": "Integral |f-F_snec| dV / integral |F_snec| dV on union radial faces, no shock alignment",
+      "norm_outer_radius_cm": 122164425877.88968,
+      "final_volume_weighted_profile_L1": {
+        "flare_exact": {
+          "rho": 0.08690035608149693,
+          "v": 0.05774952928315422,
+          "p": 0.05038461189544528
+        },
+        "flare_hll": {
+          "rho": 0.08712293479721357,
+          "v": 0.05621244899662215,
+          "p": 0.049445623889901896
+        },
+        "flare_exact_legacy": {
+          "rho": 0.08585542455251073,
+          "v": 0.05143405928810865,
+          "p": 0.047048270278924456
+        },
+        "flare_hll_legacy": {
+          "rho": 0.0861961489297935,
+          "v": 0.05015101181531049,
+          "p": 0.04629369743113066
+        }
+      },
+      "mean_shock_speed_30_to_final_cms": {
+        "snec_ideal": 1045631113.0432822,
+        "flare_exact": 1035010087.5450239,
+        "flare_hll": 1033639380.433301,
+        "flare_exact_legacy": 1034996177.6819779,
+        "flare_hll_legacy": 1033632820.8904037
+      },
+      "profiles": {
+        "snec_ideal_10": 10.008049351593138,
+        "flare_exact_10": 10.10117897767438,
+        "flare_hll_10": 9.99808438026453,
+        "snec_ideal_30": 30.014764257491386,
+        "flare_exact_30": 29.80967436108756,
+        "flare_hll_30": 29.90222300453106,
+        "snec_ideal_100": 100.0,
+        "flare_exact_100": 100.0,
+        "flare_hll_100": 100.0
+      }
+    }
+  }
+}

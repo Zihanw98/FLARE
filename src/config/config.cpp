@@ -166,6 +166,9 @@ namespace config
             {"constant_gravity_enabled",[&cfg](const std::string& v){
                 cfg.constant_gravity_enabled = parse_value<bool>(v);
             }},
+            {"gravity_type",[&cfg](const std::string& v){
+                cfg.gravity_type = parse_value<int>(v);
+            }},
             {"spherical_gravity_enabled",[&cfg](const std::string& v){
                 cfg.spherical_gravity_enabled = parse_value<bool>(v);
             }},
@@ -392,6 +395,8 @@ namespace config
             if(!std::isfinite(cfg.gravity[d]))
                 throw std::runtime_error("gravity not finite");
         }
+        if (cfg.gravity_type != 0 && cfg.gravity_type != 1)
+            throw std::runtime_error("gravity_type must be 0 (legacy) or 1 (conservative)");
         if (!std::isfinite(cfg.t_end) || cfg.t_end <= 0.0)
             throw std::runtime_error("t_end must be finite and > 0");
 

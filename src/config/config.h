@@ -61,6 +61,7 @@ namespace config
         std::size_t output_step_every = 10;
 
         bool constant_gravity_enabled = false;
+        int gravity_type = 0; ///< 0: legacy cell work; 1: conservative stage work (global Euler only).
 
         std::array<double,hd_core::NDIM> gravity{};
 

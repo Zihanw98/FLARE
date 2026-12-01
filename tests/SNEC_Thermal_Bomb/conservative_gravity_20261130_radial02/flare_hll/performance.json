@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "status": "completed",
+  "mode": "summary",
+  "clock": "steady_clock_wall",
+  "wall_seconds": 38.049499636,
+  "counters": {
+    "accepted_steps": 24489,
+    "active_cell_updates": 37517148,
+    "rk2_attempts": 0,
+    "rk2_rejected_attempts": 0,
+    "snapshots": 247
+  },
+  "exact_roots": {
+    "solves": 0,
+    "iterations": 0,
+    "evaluations": 0,
+    "initial_guesses": 0,
+    "newton_steps": 0,
+    "bisection_steps": 0,
+    "bracket_expansions": 0,
+    "vacuum": 0,
+    "failures": 0,
+    "max_iterations": 0,
+    "iteration_histogram": [0, 0, 0, 0, 0, 0, 0]
+  },
+  "sections": [
+    {"name": "run", "calls": 1, "inclusive_seconds": 38.049499636, "self_seconds": 8.953699999381115e-05},
+    {"name": "initialization", "calls": 1, "inclusive_seconds": 0.023214433999999999, "self_seconds": 0.012159527999999999},
+    {"name": "evolution", "calls": 1, "inclusive_seconds": 38.026195665000003, "self_seconds": 0.014201861000131544},
+    {"name": "advance", "calls": 24489, "inclusive_seconds": 31.406693302000225, "self_seconds": 6.5686794009999909},
+    {"name": "rhs", "calls": 24489, "inclusive_seconds": 24.632063642000091, "self_seconds": 0.028164762000000017},
+    {"name": "hydro", "calls": 24489, "inclusive_seconds": 21.138728268999994, "self_seconds": 0.11945195700000007},
+    {"name": "face_fluxes", "calls": 24489, "inclusive_seconds": 19.358427676999916, "self_seconds": 19.358427676999916},
+    {"name": "flux_divergence", "calls": 24489, "inclusive_seconds": 1.590620953999986, "self_seconds": 1.590620953999986},
+    {"name": "sources", "calls": 24489, "inclusive_seconds": 3.4651706110000022, "self_seconds": 0.30713282799999503},
+    {"name": "gravity", "calls": 24489, "inclusive_seconds": 0.77385125499999285, "self_seconds": 0.77385125499999285},
+    {"name": "geometry_source", "calls": 24489, "inclusive_seconds": 2.384186528000023, "self_seconds": 2.384186528000023},
+    {"name": "boundary", "calls": 24490, "inclusive_seconds": 0.20596258200000031, "self_seconds": 0.20596258200000031},
+    {"name": "validation", "calls": 48983, "inclusive_seconds": 0.141032297999997, "self_seconds": 0.141032297999997},
+    {"name": "output", "calls": 24490, "inclusive_seconds": 6.6163316839999791, "self_seconds": 0.020180626999999909},
+    {"name": "output_snapshot_and_diagnostics", "calls": 247, "inclusive_seconds": 3.008298524000002, "self_seconds": 3.008298524000002},
+    {"name": "output_diagnostics_only", "calls": 24243, "inclusive_seconds": 3.5170593170000077, "self_seconds": 3.5170593170000077}
+  ]
+}

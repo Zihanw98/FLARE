@@ -179,6 +179,7 @@ void closed_spherical_hll_steps()
     boundary::FillBoundary(mesh, 0.0, {});
     config::SimulationConfig cfg;
     cfg.reconstructor = "PCM";
+    cfg.gravity_type = 1;
     cfg.spherical_gravity_enabled = cfg.spherical_self_gravity_enabled = true;
     cfg.spherical_central_mass = 2.5;
     const auto sources = hd_source::make_sources(cfg, mesh, {});
@@ -286,6 +287,82 @@ void heating_tests()
 }
 }
 
+// Exercise configuration-based selection, not just the gravity factories.
+void gravity_selection()
+{
+    using namespace hd_core;
+    auto mesh = make_mesh();
+    config::SimulationConfig cfg;
+    cfg.constant_gravity_enabled = true;
+    cfg.gravity.fill(-0.5);
+    CHECK(cfg.gravity_type == 0);
+    for (int type : {0, 1})
+    {
+        cfg.gravity_type = type;
+        auto sources = hd_source::make_sources(cfg, mesh, {});
+        CHECK(static_cast<bool>(sources[0].stage_update) == (type == 1));
+        auto trial = mesh;
+        const double dt = hd_time::advance_euler(trial, 0, 0.01,
+            hydro::SpatialScheme::Godunov, ZeroFluxSolver{}, sources, cfg, {}, cfg.cfl);
+        double old_work = 0;
+        for (int d = 0; d < NDIM; ++d)
+            old_work += dt * mesh.cells[0].U[MOMDEN(d)] * cfg.gravity[d];
+        for (auto flat : trial.active_to_storage)
+        {
+            CHECK(near(trial.cells[flat].U[ENERGY], 20 + (type == 0 ? old_work : 0)));
+            for (int d = 0; d < NDIM; ++d)
+                CHECK(near(trial.cells[flat].U[MOMDEN(d)],
+                    mesh.cells[flat].U[MOMDEN(d)] + dt * 2 * cfg.gravity[d]));
+        }
+    }
+    for (const char* method : {"rk2", "lts_euler", "lts_rk2", "implicit"})
+    {
+        cfg.time_integrator = method;
+        cfg.gravity_type = 0;
+        CHECK(!hd_source::make_sources(cfg, mesh, {})[0].stage_update);
+        cfg.gravity_type = 1;
+        expect_throw<std::invalid_argument>([&] { hd_source::make_sources(cfg, mesh, {}); });
+    }
+    cfg.time_integrator = "Euler";
+    CHECK(hd_source::make_sources(cfg, mesh, {})[0].stage_update);
+    cfg.gravity_type = 2;
+    expect_throw<std::invalid_argument>([&] { hd_source::make_sources(cfg, mesh, {}); });
+
+    // Disabling built-in gravity corrections must preserve unrelated user callbacks.
+    cfg.gravity_type = 0;
+    hd_user::UserHooks hooks;
+    hooks.register_sources = [](const auto&, const auto&, auto& sources) {
+        auto custom = hd_source::make_constant_heating(0);
+        custom.stage_update = [](const auto& initial, const auto&, const auto&, const auto&,
+                                 const auto&, const auto&, double, const auto&, auto& delta) {
+            for (auto flat : initial.active_to_storage) delta[flat][ENERGY] += 0.125;
+        };
+        sources.push_back(custom);
+    };
+    cfg.gravity.fill(0);
+    auto sources = hd_source::make_sources(cfg, mesh, hooks);
+    CHECK(!sources[0].stage_update && sources[1].stage_update);
+    auto trial = mesh;
+    hd_time::advance_euler(trial, 0, 0.01, hydro::SpatialScheme::Godunov,
+        ZeroFluxSolver{}, sources, cfg, hooks, cfg.cfl);
+    for (auto flat : trial.active_to_storage) CHECK(near(trial.cells[flat].U[ENERGY], 20.125));
+
+    if constexpr (NDIM == 1)
+    {
+        mesh.geometry = Geometry::Spherical;
+        mesh.build_geometry();
+        cfg.constant_gravity_enabled = false;
+        cfg.spherical_gravity_enabled = cfg.spherical_self_gravity_enabled = true;
+        for (int type : {0, 1})
+        {
+            cfg.gravity_type = type;
+            const auto spherical = hd_source::make_sources(cfg, mesh, {});
+            CHECK(spherical.back().name == "spherical_gravity");
+            CHECK(static_cast<bool>(spherical.back().stage_update) == (type == 1));
+        }
+    }
+}
+
 int main()
 {
     return run_test("source parameters, built-ins and time integration", [] {
@@ -303,6 +380,7 @@ int main()
             closed_spherical_hll_steps();
             physcon::G = original_G;
         }
+        gravity_selection();
         auto mesh = make_mesh();
         config::SimulationConfig cfg;
         hd_user::UserHooks hooks;
@@ -318,6 +396,7 @@ int main()
         }();
         CHECK(sources.size() == 1 && sources[0].name == "constant_gravity");
         CHECK(sources[0].kind == hd_source::SourceKind::Force);
+        CHECK(!sources[0].stage_update);
         cfg.gravity.fill(100.0); // Per-call config cannot replace owned parameters.
         std::vector<hd_core::Conserved> rhs(mesh.cells.size());
         for (auto& value : rhs) value.data.fill(1.0);
@@ -350,7 +429,7 @@ int main()
         for (int d = 0; d < hd_core::NDIM; ++d)
             CHECK(near(rhs[0][hd_core::MOMDEN(d)], 1.5 - 0.5 * (d + 1)));
 
-        // Euler uses the actual (zero) mass flux for work. RK2 uses the cell source at its two stages.
+        // Legacy Euler and RK2 use the cell work at their respective stages.
         ZeroFluxSolver solver;
         for (auto integrator : {hd_time::TimeIntegrator::Euler, hd_time::TimeIntegrator::RK2})
         {
@@ -360,7 +439,7 @@ int main()
                 hydro::SpatialScheme::Godunov, solver, sources, cfg, hooks, cfg.cfl, next);
             CHECK(near(dt, 0.01));
             const double work = integrator == hd_time::TimeIntegrator::RK2
-                ? energy_rate * dt + g_squared * dt * dt : 0.0;
+                ? energy_rate * dt + g_squared * dt * dt : energy_rate * dt;
             for (const auto& cell : trial.cells)
             {
                 CHECK(near(cell.U[hd_core::ENERGY], 20.0 + work));

@@ -16,6 +16,27 @@
 
 namespace
 {
+void gravity_configuration(const std::filesystem::path& directory)
+{
+    const auto path = (directory / "gravity.txt").string();
+    const auto read = [&](const std::string& extra) {
+        {
+            std::ofstream out(path);
+            const char* axes[] = {"x", "y", "z"};
+            for (int d = 0; d < hd_core::NDIM; ++d)
+                out << "n" << axes[d] << "a=3\nn" << axes[d] << "g=1\n"
+                    << axes[d] << "_lower=0\n" << axes[d] << "_upper=1\n";
+            out << extra;
+        }
+        return config::ReadParameters(path);
+    };
+    CHECK(read("").gravity_type == 0);
+    CHECK(read("gravity_type=0\n").gravity_type == 0);
+    CHECK(read("gravity_type=1 # conservative\n").gravity_type == 1);
+    for (const char* value : {"-1", "2", "0.5", "invalid"})
+        expect_throw<std::runtime_error>([&] { read(std::string("gravity_type=") + value + "\n"); });
+}
+
 void composition_table(const std::filesystem::path& directory)
 {
     const auto path = (directory / "composition.txt").string();
@@ -239,6 +260,7 @@ int main(int argc, char** argv)
         CHECK(argc == 2);
         const std::filesystem::path directory(argv[1]);
         std::filesystem::create_directories(directory);
+        gravity_configuration(directory);
         composition_table(directory);
         file_profile(directory);
         mesa(directory);

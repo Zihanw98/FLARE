@@ -171,3 +171,55 @@ python3 unit_test/compare_snec_thermal_bomb.py run \
 python3 unit_test/compare_snec_thermal_bomb.py analyze \
   --output tests/SNEC_Thermal_Bomb/output_new
 ```
+
+### CCSN Euler conservative-gravity audit
+
+For the ideal-gas `CCSN_Simple` thermal-bomb case, compare the current legacy mode
+against the pre-conservative-gravity Git revision, then audit both Euler modes:
+
+```bash
+python3 unit_test/compare_gravity_versions.py \
+  --output tests/CCSN_Simple/gravity_comparison_new --baseline 5dec4db --jobs 3
+python3 unit_test/compare_gravity_versions.py --audit-only \
+  --output tests/CCSN_Simple/gravity_comparison_new
+```
+
+The first command requires a fresh directory and matching historical case inputs.
+It compares all production output bytes for full RK2 and Euler runs to `t=100`.
+The second links `check_spherical_gravity_energy.cpp` with the same optimized
+production objects, accounts for fixed-core and shell self-gravity plus actual
+boundary gas/mass fluxes, and verifies its snapshots against production runs.
+It records the raw update residual separately from energy added by synchronization.
+Results: `compatibility.json`, `energy_summary.json`, and per-step `energy_audit.csv`.
+See `tests/CCSN_Simple/gravity_comparison_20261129/RESULTS.md` for the completed run.
+
+`check_ccsn_euler_gravity.cpp` links the existing CCSN initializer and calls the
+production Euler integrator. It independently integrates spherical binding energy
+with three-point Gauss quadrature and accounts for boundary gas/potential energy
+using the actual Euler face flux. It also reconstructs the rejected candidate to
+record thermal energy before/after gravity correction. No energy floor is applied.
+
+```bash
+make -C unit_test ccsn-euler-gravity-audit NDIM=1
+unit_test/build/ndim1/check_ccsn_euler_gravity \
+  tests/CCSN_Hybrid_1D/euler_conservative_20261129/parameters.txt \
+  tests/CCSN_Hybrid_1D/euler_conservative_20261129/audit_new
+```
+
+Use a fresh audit directory. The configuration must describe the existing
+self-gravitating, zero-central-mass CCSN case. Outputs are `energy.csv` for accepted
+states and, on rejection, `failed_cells.csv` for the uncommitted candidate.
+Exit status 1 indicates a production Euler rejection, not a completed collapse.
+The November 29 run conserves global energy to roundoff but rejects negative
+thermal energy at the core surface; see the case's `VALIDATION.md`.
+
+### SNEC comparison with conservative gravity
+
+The SNEC case adapter now accepts global Euler in addition to RK2. To select the
+new gravity coupling, use `compare_snec_thermal_bomb.py run --integrator euler
+--gravity-type 1 --legacy-control --hydro-only`, with a fresh `--output` directory.
+`compare_snec_conservative.py --output <directory> --audit` independently checks
+actual thermal-source injection and boundary energy fluxes, verifies production
+output byte compatibility, and plots shock histories and multi-time profiles.
+The existing RK2/default-gravity workflow is retained. See the SNEC case README
+for the full reproducible commands and diagnostic definitions.

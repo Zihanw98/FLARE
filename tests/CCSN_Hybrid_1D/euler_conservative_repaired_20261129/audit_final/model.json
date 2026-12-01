@@ -1,0 +1,13 @@
+{
+"rho_nuclear":200000000000000,
+"gamma_low":1.3333333333333333,
+"gamma_stiff":2.5,
+"gamma_thermal":1.5,
+"K_cold":400000000000000,
+"K_structure":500000000000000,
+"initial_thermal_fraction":0.01,
+"initial_central_density":1000000000000,
+"initial_mass":2.9532854937960154e+33,
+"initial_core_radius":33679639.168718852,
+"outer_radius":10000000000
+}

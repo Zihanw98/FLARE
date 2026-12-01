@@ -1,0 +1,404 @@
+diff --git a/src/config/config.cpp b/src/config/config.cpp
+index b2a6899..07e44ec 100644
+--- a/src/config/config.cpp
++++ b/src/config/config.cpp
+@@ -166,6 +166,9 @@ namespace config
+             {"constant_gravity_enabled",[&cfg](const std::string& v){
+                 cfg.constant_gravity_enabled = parse_value<bool>(v);
+             }},
++            {"gravity_type",[&cfg](const std::string& v){
++                cfg.gravity_type = parse_value<int>(v);
++            }},
+             {"spherical_gravity_enabled",[&cfg](const std::string& v){
+                 cfg.spherical_gravity_enabled = parse_value<bool>(v);
+             }},
+@@ -392,6 +395,8 @@ namespace config
+             if(!std::isfinite(cfg.gravity[d]))
+                 throw std::runtime_error("gravity not finite");
+         }
++        if (cfg.gravity_type != 0 && cfg.gravity_type != 1)
++            throw std::runtime_error("gravity_type must be 0 (legacy) or 1 (conservative)");
+         if (!std::isfinite(cfg.t_end) || cfg.t_end <= 0.0)
+             throw std::runtime_error("t_end must be finite and > 0");
+ 
+diff --git a/src/config/config.h b/src/config/config.h
+index 9b34cfc..62c3976 100644
+--- a/src/config/config.h
++++ b/src/config/config.h
+@@ -61,6 +61,7 @@ namespace config
+         std::size_t output_step_every = 10;
+ 
+         bool constant_gravity_enabled = false;
++        int gravity_type = 0; ///< 0: legacy cell work; 1: conservative stage work (global Euler only).
+ 
+         std::array<double,hd_core::NDIM> gravity{};
+ 
+diff --git a/src/source/source.cpp b/src/source/source.cpp
+index ff7ac4d..a3f4658 100644
+--- a/src/source/source.cpp
++++ b/src/source/source.cpp
+@@ -4,6 +4,7 @@
+  */
+ #include "source.h"
+ #include "user/user_api.h"
++#include "utils.h"
+ 
+ namespace hd_source
+ {
+@@ -34,10 +35,18 @@ namespace hd_source
+         const hd_user::UserHooks& hooks
+     )
+     {
++        if (cfg.gravity_type != 0 && cfg.gravity_type != 1)
++            throw std::invalid_argument("gravity_type must be 0 (legacy) or 1 (conservative)");
++        if (cfg.gravity_type == 1
++            && (cfg.constant_gravity_enabled || cfg.spherical_gravity_enabled)
++            && !utils::iequals(cfg.time_integrator, "euler"))
++            throw std::invalid_argument("gravity_type=1 currently requires time_integrator=euler");
+         SourceList sources;
+         if(cfg.constant_gravity_enabled)
+         {
+             sources.push_back(make_constant_gravity({cfg.gravity}));
++            // The ordinary RHS already contains the legacy rho*v*g work.
++            if (cfg.gravity_type == 0) sources.back().stage_update = {};
+         }
+         if(mesh.geometry != hd_core::Geometry::Cartesian)
+         {
+@@ -61,6 +70,7 @@ namespace hd_source
+                 cfg.spherical_central_mass,
+                 cfg.spherical_self_gravity_enabled
+             }));
++            if (cfg.gravity_type == 0) sources.back().stage_update = {};
+         }
+         return sources;
+     }
+diff --git a/tests/CCSN_Hybrid_1D/README.md b/tests/CCSN_Hybrid_1D/README.md
+index ce81fb0..2fece38 100644
+--- a/tests/CCSN_Hybrid_1D/README.md
++++ b/tests/CCSN_Hybrid_1D/README.md
+@@ -7,6 +7,20 @@
+ 因此，已有质量守恒和反弹形态检查不构成能量守恒或物理可信度验证，外层接近光速的
+ 结果不能用于物理预测。数值和复现方法见 [VALIDATION.md](VALIDATION.md) 的能量复核。
+ 
++## 引力版本选择
++
++参数 `gravity_type` 同时控制内置常量引力和球对称引力：
++
++- `gravity_type = 0`（默认）：旧版单元中心 `rho*v*g` 能量源项，不启用引力 stage 修正。
++- `gravity_type = 1`：保留当前实际面质量通量的引力能量修正；目前仅支持
++  `time_integrator = euler`，与其他积分器组合会在源项装配时明确报错。
++
++两个参数模板显式选择 `0`，原有引力开关仍负责是否开启引力。
++通用 `stage_update` 接口和用户源项 callback 不受这个参数影响。
++切换只发生在内置源项装配处，不改变两种引力算法或双能量同步。
++新版仍有已记录的 CCSN 负热内能问题；选择 `1` 不表示该问题已修复。
++重跑此前的守恒引力审计时，需要在其参数文件中显式加入 `gravity_type = 1`。
++
+ ## EoS
+ 
+ 沿用已有的 `Equation_of_State::Nuclear` 枚举。参数暂时集中在
+diff --git a/tests/CCSN_Hybrid_1D/VALIDATION.md b/tests/CCSN_Hybrid_1D/VALIDATION.md
+index d10bc8a..e7c37fe 100644
+--- a/tests/CCSN_Hybrid_1D/VALIDATION.md
++++ b/tests/CCSN_Hybrid_1D/VALIDATION.md
+@@ -282,3 +282,59 @@ Exact 的能量漂移仅比 HLL 小约 4.24%，仍相当于初始引力势能绝
+ 交付数据逐字节相同，无需修补任何快照。全部 457 个 Exact 快照的时间均与完整
+ 运行日志相符，两个已完成 Exact 运行的日志也逐字节一致。记录见
+ `analysis/output_audit.json`。中断、失败及前段复核的耗时不计入上表完整运行时间。
++
++## 2026-11-29 Euler 守恒引力检查（未完成坍缩）
++
++检查提交 `b5798637e9a53479bc7366f186deba4f13f8e5d3`，未修改求解器源码。
++默认 768 单元 Nuclear/PCM/HLL 初态，时间积分改为 Euler，目标仍为 10.4 ms。
++配置、日志、初始/已接受快照和诊断在 `euler_conservative_20261129/`。
++
++代码检查：Godunov 与 transport 的实际质量通量均进入过面质量；旧的
++`dt * momentum * g` 先在普通 RHS 加入，再由阶段修正减去，没有重复做功。
++球壳势差采用新旧密度平均，对应分段常密度球壳的体积平均势；双能量同步和
++EoS 检查位于修正之后。`source`、`transport`、`integrator` 的 NDIM=1 单元测试通过。
++封闭球壳 32 步 HLL/Euler 测试的气体能变化为 0.378494（代码单位），
++气体能加势能残差为 -8.67e-15。
++
++真实 CCSN 运行均因负热内能退出：
++
++| CFL | 首个失败的尝试步 | 失败前已接受时间 (s) | 失败步 dt (s) |
++|---|---:|---:|---:|
++| 0.35 | 1 | 0 | 3.614887700e-6 |
++| 0.1 | 2 | 1.032825057e-6 | 1.032824167e-6 |
++| 0.02 | 7 | 1.239389582e-6 | 2.065648335e-7 |
++
++三次均在活动单元索引 293（从零计数），体积中心半径 337.5074 km 附近失败。
++CFL=0.35 的该单元初态密度为 998.0717 g/cm^3，更新后为 1017.1673 g/cm^3。
++热内能密度按 `E - kinetic - u_cold(rho)` 计算，单位 erg/cm^3：
++
++- 初始：7.97944e16。
++- 普通 RHS 更新后、引力修正前：5.34480e17。
++- 引力能量修正：-6.75558e17。
++- 修正后：-1.41078e17，明显超出舍入误差容差。
++
++初始速度为零，但 HLL 在核表面陡峭密度梯度处有向外的数值质量通量；
++守恒做功按该通量扣除上升势能所需的气体能。这里全局守恒并未保证单元
++满足 Nuclear EoS 的非负热能约束。减小 CFL 只推迟到更多步，未消除失败。
++尚需解决这一局部热力学正性问题；未通过加能量下限掩盖它。
++
++独立诊断以 `-G integral M(<r) dm/r` 计算球壳引力能，使用实际面通量核对
++边界气体能及势能输运。CFL=0.35 的**未接受候选状态**单步平衡残差为
++8.76200e34 erg，相对初始总能量绝对值 5.04642e51 erg 为 1.73628e-17。
++CFL=0.02 的六个已接受步骤累计相对残差为 -1.95428e-16。
++这些数据支持全局守恒实现，但不构成完整坍缩或反弹验证。
++
++复现默认失败运行（使用新的输出目录以免覆盖原始记录）：
++
++```bash
++make -C tests/CCSN_Hybrid_1D -j4
++# 复制 euler_conservative_20261129/parameters.txt 并修改 output_directory 后：
++tests/CCSN_Hybrid_1D/flare -par /path/to/new_parameters.txt
++make -C unit_test -j4 check NDIM=1 TESTS='source transport integrator'
++make -C unit_test ccsn-euler-gravity-audit NDIM=1
++unit_test/build/ndim1/check_ccsn_euler_gravity \
++  tests/CCSN_Hybrid_1D/euler_conservative_20261129/parameters.txt \
++  tests/CCSN_Hybrid_1D/euler_conservative_20261129/audit_new
++```
++
++诊断驱动位于 `unit_test/`；不改变生产 Euler 更新、不跳过 EoS 检查。
+diff --git a/tests/CCSN_Hybrid_1D/parameters.txt b/tests/CCSN_Hybrid_1D/parameters.txt
+index f6dec0d..17963a8 100644
+--- a/tests/CCSN_Hybrid_1D/parameters.txt
++++ b/tests/CCSN_Hybrid_1D/parameters.txt
+@@ -7,6 +7,7 @@ x_lower = 0
+ x_upper = 1e10
+ gamma = 1.3333333333333333
+ spherical_gravity_enabled = true
++gravity_type = 0 # 0: legacy; 1: conservative (requires time_integrator=euler)
+ spherical_self_gravity_enabled = true
+ spherical_gravity_central_mass = 0
+ constant_gravity_enabled = false
+diff --git a/tests/CCSN_Hybrid_1D/parameters_hires.txt b/tests/CCSN_Hybrid_1D/parameters_hires.txt
+index bc48b52..3c65f6e 100644
+--- a/tests/CCSN_Hybrid_1D/parameters_hires.txt
++++ b/tests/CCSN_Hybrid_1D/parameters_hires.txt
+@@ -7,6 +7,7 @@ x_lower = 0
+ x_upper = 1e10
+ gamma = 1.3333333333333333
+ spherical_gravity_enabled = true
++gravity_type = 0 # 0: legacy; 1: conservative (requires time_integrator=euler)
+ spherical_self_gravity_enabled = true
+ spherical_gravity_central_mass = 0
+ constant_gravity_enabled = false
+diff --git a/unit_test/Makefile b/unit_test/Makefile
+index 8ec8168..40c037d 100644
+--- a/unit_test/Makefile
++++ b/unit_test/Makefile
+@@ -33,6 +33,13 @@ SETTINGS := $(BUILD_DIR)/.build-settings
+ vpath test_%.cpp $(UNIT_DIR)
+ 
+ .PHONY: test check python-check FORCE
++.PHONY: ccsn-euler-gravity-audit
++ccsn-euler-gravity-audit: $(BUILD_DIR)/check_ccsn_euler_gravity
++
++$(BUILD_DIR)/check_ccsn_euler_gravity: $(UNIT_DIR)/check_ccsn_euler_gravity.cpp $(ROOT)/tests/CCSN_Hybrid_1D/user_problem.cpp $(ROOT)/tests/CCSN_Hybrid_1D/user_config.h $(LIBRARY)
++	@test "$(NDIM)" = 1 || { echo "CCSN audit requires NDIM=1"; exit 1; }
++	$(CXX) $(FLAGS) $(UNIT_DIR)/check_ccsn_euler_gravity.cpp $(ROOT)/tests/CCSN_Hybrid_1D/user_problem.cpp $(LIBRARY) $(LDFLAGS) $(LDLIBS) -o "$@"
++
+ python-check:
+ 	cd "$(ROOT)" && $(PYTHON) -m unittest discover -s unit_test -p 'test_*.py'
+ 
+diff --git a/unit_test/README.md b/unit_test/README.md
+index 5f13702..11ad8d1 100644
+--- a/unit_test/README.md
++++ b/unit_test/README.md
+@@ -171,3 +171,25 @@ python3 unit_test/compare_snec_thermal_bomb.py run \
+ python3 unit_test/compare_snec_thermal_bomb.py analyze \
+   --output tests/SNEC_Thermal_Bomb/output_new
+ ```
++
++### CCSN Euler conservative-gravity audit
++
++`check_ccsn_euler_gravity.cpp` links the existing CCSN initializer and calls the
++production Euler integrator. It independently integrates spherical binding energy
++with three-point Gauss quadrature and accounts for boundary gas/potential energy
++using the actual Euler face flux. It also reconstructs the rejected candidate to
++record thermal energy before/after gravity correction. No energy floor is applied.
++
++```bash
++make -C unit_test ccsn-euler-gravity-audit NDIM=1
++unit_test/build/ndim1/check_ccsn_euler_gravity \
++  tests/CCSN_Hybrid_1D/euler_conservative_20261129/parameters.txt \
++  tests/CCSN_Hybrid_1D/euler_conservative_20261129/audit_new
++```
++
++Use a fresh audit directory. The configuration must describe the existing
++self-gravitating, zero-central-mass CCSN case. Outputs are `energy.csv` for accepted
++states and, on rejection, `failed_cells.csv` for the uncommitted candidate.
++Exit status 1 indicates a production Euler rejection, not a completed collapse.
++The November 29 run conserves global energy to roundoff but rejects negative
++thermal energy at the core surface; see the case's `VALIDATION.md`.
+diff --git a/unit_test/test_initialization.cpp b/unit_test/test_initialization.cpp
+index a2e8b3f..2bd4491 100644
+--- a/unit_test/test_initialization.cpp
++++ b/unit_test/test_initialization.cpp
+@@ -16,6 +16,27 @@
+ 
+ namespace
+ {
++void gravity_configuration(const std::filesystem::path& directory)
++{
++    const auto path = (directory / "gravity.txt").string();
++    const auto read = [&](const std::string& extra) {
++        {
++            std::ofstream out(path);
++            const char* axes[] = {"x", "y", "z"};
++            for (int d = 0; d < hd_core::NDIM; ++d)
++                out << "n" << axes[d] << "a=3\nn" << axes[d] << "g=1\n"
++                    << axes[d] << "_lower=0\n" << axes[d] << "_upper=1\n";
++            out << extra;
++        }
++        return config::ReadParameters(path);
++    };
++    CHECK(read("").gravity_type == 0);
++    CHECK(read("gravity_type=0\n").gravity_type == 0);
++    CHECK(read("gravity_type=1 # conservative\n").gravity_type == 1);
++    for (const char* value : {"-1", "2", "0.5", "invalid"})
++        expect_throw<std::runtime_error>([&] { read(std::string("gravity_type=") + value + "\n"); });
++}
++
+ void composition_table(const std::filesystem::path& directory)
+ {
+     const auto path = (directory / "composition.txt").string();
+@@ -239,6 +260,7 @@ int main(int argc, char** argv)
+         CHECK(argc == 2);
+         const std::filesystem::path directory(argv[1]);
+         std::filesystem::create_directories(directory);
++        gravity_configuration(directory);
+         composition_table(directory);
+         file_profile(directory);
+         mesa(directory);
+diff --git a/unit_test/test_source.cpp b/unit_test/test_source.cpp
+index b2329a5..6c84bd0 100644
+--- a/unit_test/test_source.cpp
++++ b/unit_test/test_source.cpp
+@@ -179,6 +179,7 @@ void closed_spherical_hll_steps()
+     boundary::FillBoundary(mesh, 0.0, {});
+     config::SimulationConfig cfg;
+     cfg.reconstructor = "PCM";
++    cfg.gravity_type = 1;
+     cfg.spherical_gravity_enabled = cfg.spherical_self_gravity_enabled = true;
+     cfg.spherical_central_mass = 2.5;
+     const auto sources = hd_source::make_sources(cfg, mesh, {});
+@@ -286,6 +287,82 @@ void heating_tests()
+ }
+ }
+ 
++// Exercise configuration-based selection, not just the gravity factories.
++void gravity_selection()
++{
++    using namespace hd_core;
++    auto mesh = make_mesh();
++    config::SimulationConfig cfg;
++    cfg.constant_gravity_enabled = true;
++    cfg.gravity.fill(-0.5);
++    CHECK(cfg.gravity_type == 0);
++    for (int type : {0, 1})
++    {
++        cfg.gravity_type = type;
++        auto sources = hd_source::make_sources(cfg, mesh, {});
++        CHECK(static_cast<bool>(sources[0].stage_update) == (type == 1));
++        auto trial = mesh;
++        const double dt = hd_time::advance_euler(trial, 0, 0.01,
++            hydro::SpatialScheme::Godunov, ZeroFluxSolver{}, sources, cfg, {}, cfg.cfl);
++        double old_work = 0;
++        for (int d = 0; d < NDIM; ++d)
++            old_work += dt * mesh.cells[0].U[MOMDEN(d)] * cfg.gravity[d];
++        for (auto flat : trial.active_to_storage)
++        {
++            CHECK(near(trial.cells[flat].U[ENERGY], 20 + (type == 0 ? old_work : 0)));
++            for (int d = 0; d < NDIM; ++d)
++                CHECK(near(trial.cells[flat].U[MOMDEN(d)],
++                    mesh.cells[flat].U[MOMDEN(d)] + dt * 2 * cfg.gravity[d]));
++        }
++    }
++    for (const char* method : {"rk2", "lts_euler", "lts_rk2", "implicit"})
++    {
++        cfg.time_integrator = method;
++        cfg.gravity_type = 0;
++        CHECK(!hd_source::make_sources(cfg, mesh, {})[0].stage_update);
++        cfg.gravity_type = 1;
++        expect_throw<std::invalid_argument>([&] { hd_source::make_sources(cfg, mesh, {}); });
++    }
++    cfg.time_integrator = "Euler";
++    CHECK(hd_source::make_sources(cfg, mesh, {})[0].stage_update);
++    cfg.gravity_type = 2;
++    expect_throw<std::invalid_argument>([&] { hd_source::make_sources(cfg, mesh, {}); });
++
++    // Disabling built-in gravity corrections must preserve unrelated user callbacks.
++    cfg.gravity_type = 0;
++    hd_user::UserHooks hooks;
++    hooks.register_sources = [](const auto&, const auto&, auto& sources) {
++        auto custom = hd_source::make_constant_heating(0);
++        custom.stage_update = [](const auto& initial, const auto&, const auto&, const auto&,
++                                 const auto&, const auto&, double, const auto&, auto& delta) {
++            for (auto flat : initial.active_to_storage) delta[flat][ENERGY] += 0.125;
++        };
++        sources.push_back(custom);
++    };
++    cfg.gravity.fill(0);
++    auto sources = hd_source::make_sources(cfg, mesh, hooks);
++    CHECK(!sources[0].stage_update && sources[1].stage_update);
++    auto trial = mesh;
++    hd_time::advance_euler(trial, 0, 0.01, hydro::SpatialScheme::Godunov,
++        ZeroFluxSolver{}, sources, cfg, hooks, cfg.cfl);
++    for (auto flat : trial.active_to_storage) CHECK(near(trial.cells[flat].U[ENERGY], 20.125));
++
++    if constexpr (NDIM == 1)
++    {
++        mesh.geometry = Geometry::Spherical;
++        mesh.build_geometry();
++        cfg.constant_gravity_enabled = false;
++        cfg.spherical_gravity_enabled = cfg.spherical_self_gravity_enabled = true;
++        for (int type : {0, 1})
++        {
++            cfg.gravity_type = type;
++            const auto spherical = hd_source::make_sources(cfg, mesh, {});
++            CHECK(spherical.back().name == "spherical_gravity");
++            CHECK(static_cast<bool>(spherical.back().stage_update) == (type == 1));
++        }
++    }
++}
++
+ int main()
+ {
+     return run_test("source parameters, built-ins and time integration", [] {
+@@ -303,6 +380,7 @@ int main()
+             closed_spherical_hll_steps();
+             physcon::G = original_G;
+         }
++        gravity_selection();
+         auto mesh = make_mesh();
+         config::SimulationConfig cfg;
+         hd_user::UserHooks hooks;
+@@ -318,6 +396,7 @@ int main()
+         }();
+         CHECK(sources.size() == 1 && sources[0].name == "constant_gravity");
+         CHECK(sources[0].kind == hd_source::SourceKind::Force);
++        CHECK(!sources[0].stage_update);
+         cfg.gravity.fill(100.0); // Per-call config cannot replace owned parameters.
+         std::vector<hd_core::Conserved> rhs(mesh.cells.size());
+         for (auto& value : rhs) value.data.fill(1.0);
+@@ -350,7 +429,7 @@ int main()
+         for (int d = 0; d < hd_core::NDIM; ++d)
+             CHECK(near(rhs[0][hd_core::MOMDEN(d)], 1.5 - 0.5 * (d + 1)));
+ 
+-        // Euler uses the actual (zero) mass flux for work. RK2 uses the cell source at its two stages.
++        // Legacy Euler and RK2 use the cell work at their respective stages.
+         ZeroFluxSolver solver;
+         for (auto integrator : {hd_time::TimeIntegrator::Euler, hd_time::TimeIntegrator::RK2})
+         {
+@@ -360,7 +439,7 @@ int main()
+                 hydro::SpatialScheme::Godunov, solver, sources, cfg, hooks, cfg.cfl, next);
+             CHECK(near(dt, 0.01));
+             const double work = integrator == hd_time::TimeIntegrator::RK2
+-                ? energy_rate * dt + g_squared * dt * dt : 0.0;
++                ? energy_rate * dt + g_squared * dt * dt : energy_rate * dt;
+             for (const auto& cell : trial.cells)
+             {
+                 CHECK(near(cell.U[hd_core::ENERGY], 20.0 + work));
