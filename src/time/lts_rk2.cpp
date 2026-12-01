@@ -221,6 +221,8 @@ private:
     double macro_step_ = 0.0;
 
     hydro::ReconstructionCache reconstruction_;
+    bool has_stage_source_ = false;
+    std::array<std::vector<double>, hd_core::NDIM> transferred_mass_;
 
     std::size_t storage_index(int cell_id) const;
 };
@@ -261,6 +263,8 @@ LTSRK2Step::LTSRK2Step(
       level_(n_), all_faces_(independent_face_count_),
       reconstruction_(start_, method_, limiter_, cfg.limiter_beta)
 {
+    has_stage_source_ = std::any_of(sources_.begin(), sources_.end(),
+        [](const hd_source::SourceTerm& source) { return static_cast<bool>(source.stage_update); });
     if (star_pressure_cache_) hints_ = *star_pressure_cache_;
     for (int d = 0; d < hd_core::NDIM; ++d)
     {
@@ -277,8 +281,12 @@ LTSRK2Step::LTSRK2Step(
         hints_.ensure_size(d, count);
         //hints[d]是代表所有法向为d的面的数组,这里ensure_size主要是给hints[d]这一维的数组resize存储count个面,count为法向在d上的所有面的数量。
         //因此，hints[d][index] 中的 index，是将法向为 d 的 active 面场中的所有面，按约定的展平顺序排列后得到的一维索引。
+
+        if (has_stage_source_)
+            transferred_mass_[d].resize(count, 0.0);
     }
     for (int face = 0; face < independent_face_count_; ++face) all_faces_[face] = face;
+
 }
 
 int LTSRK2Step::left_cell(int face) const
@@ -572,6 +580,10 @@ void LTSRK2Step::reset_attempt()
     max_seen_transport_rate_ = initial_transport_rate_;
     source_ = initial_source_;
     std::fill(pending_flux_integral_.begin(), pending_flux_integral_.end(), Conserved{});
+    for(auto& mass:transferred_mass_)
+    {
+        std::fill(mass.begin(),mass.end(),0.0);
+    }
 }
 
 bool LTSRK2Step::check_wave_speeds(const std::vector<int>& faces)
@@ -736,7 +748,16 @@ bool LTSRK2Step::advance_level(int depth, double fraction, bool reuse_start_stag
         const auto integral =
             (first_flux_[face] + flux_[face])
             * (0.5 * local_step * area);
-        
+        if(has_stage_source_)
+        {
+            const auto d = info.direction;
+            auto face_coordinates = info.storage_coordinates;
+            for(int axis = 0; axis<hd_core::NDIM; axis++)
+            {
+                face_coordinates[axis] -= mesh_.nghost[axis];
+            }
+            
+        }
         const int left = left_cell(face);
         const int right = right_cell(face);
         if (left >= 0) pending_flux_integral_[left] -= integral;

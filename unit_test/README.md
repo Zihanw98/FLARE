@@ -70,12 +70,13 @@ make -C unit_test -j4 TESTS="mesh facefield godunov" DIMENSIONS="2 3"
 | `implicit` | 温度依赖源项的后向 Euler 解、Newton 阶段及用户 ghost 热力学量一致性、线搜索回退、自适应缩步与失败回滚；能量坐标及其解析方向、各 EoS 的均匀加热；支持 `HD_NCOMP=0/2` |
 | `lts_euler` | PCM/PLM/PLM_corrected 多层子循环、16:1 步长、同一子步时刻的 PLM 邻域预测、跨层与周期边界守恒、Euler 等价性、界面压力历史与异常回滚、减少界面求解、球对称几何源项、源项限制、激波跨界、重试回滚及维度限制 |
 | `lts_rk2` | 独立的多层 Heun 子循环、单层/全细层 RK2 等价性、固定网格上的二阶时间收敛（含非局部时变源项）、跨层/周期守恒、球对称自引力、激波、界面求解次数、阶段源项限制及状态/压力缓存回滚 |
+| `stage_update` | RK2/LTS Euler 的实际面质量与逐单元密度变化一致、各方向周期缝、真实多层子循环、恒定引力做功、stage 拒步后的状态与压力缓存回滚、RK2 源项二阶时间收敛、冷单元双能量修复延后 |
 | `mesh` | flat/Index、active/ghost 偏移、const 访问、非均匀间距、越界与损坏的几何 |
 | `facefield` | 各方向面数量、flat/Index、const 访问、清零、错误分配和越界 |
 | `godunov` | 每个面的左右单元和 gamma、ghost 偏移、散度负号、非均匀网格宽度、面波速归约 |
 | `limiter` | 五种斜率限制器、none 中心斜率、线性保持与极值归零、极端数值、MC-beta 端点、配置选择及非法参数 |
 | `wave_timestep` | 已有波速回归测试：强激波、真空、CFL、Euler、失败时状态保持不变 |
-| `source` | 捕获参数的生命周期与实例独立性、重力/加热 RHS 和 Euler/RK2 更新、加热内能时间尺度、零加热和真空、自定义源项步长限制、球坐标几何源项 |
+| `source` | 捕获参数的生命周期与实例独立性、重力/加热 RHS、加热内能时间尺度、真空、自定义源项步长限制、球坐标几何源项；Euler/RK2/LTS Euler 配合 HLL/Exact 的均匀及非均匀球壳引力能量收支 |
 | `transport` | 源项类型分派、多输运项与重力/加热共存、扩散解析衰减、单层 Euler/RK2 等价性、跨层/周期/球坐标能量守恒、联合步长限制及阶段回退、隐式扩散和边界能量流出；`HD_NCOMP=2` 额外检查 H/He 扩散质量与能量守恒 |
 | `units` | 非平凡质量、长度、时间、温度单位下的常量换算、跨编译单元共享常量、恢复 cgs |
 | `output_boundary` | 已有边界/输出测试：多层周期 ghost、角点、用户 hook、参数读取、CSV 和输出频率 |
@@ -83,6 +84,24 @@ make -C unit_test -j4 TESTS="mesh facefield godunov" DIMENSIONS="2 3"
 波速和边界/输出测试源码也位于本目录：`test_wave_timestep.cpp` 和 `test_output_boundary.cpp`。
 `unit_test/run_wave_timestep.sh` 是这个统一入口的快捷调用。
 每组是独立程序，其中波速/积分器、边界/输出组同时包含相关模块的集成回归检查。
+
+守恒引力 stage 接口回归（1D/2D/3D）：
+
+```bash
+make -C unit_test -j4 TESTS="stage_update source rk2 lts_euler lts_rk2 transport" DIMENSIONS="1 2 3"
+```
+
+`gravity_type=1` 支持 `euler`、`rk2` 和 `lts_euler`，尚未接入 `lts_rk2`。
+LTS Euler 仍在宏步起点冻结普通源项；每个面按所属时间层累计实际的
+`dt_local * area * flux[RHO]`，所有层同步后调用一次 `stage_update`。
+周期缝在回调面数组的两端保存同一份累计质量，拒步时清空累计量并恢复起点。
+启用 stage 回调时，冷单元对子步总能量的双能量修复延后到宏步修正之后；
+最终同步仍可能改变总能量，因此守恒检查同时要求 `dual_energy_correction=0`。
+这项接入不解决 Nuclear 热内能保正问题。
+
+`source` 使用独立球壳积分检查固定中心质量与自引力势能，32 步 HLL/Exact
+球对称测试的气体能量加势能残差约为 `1e-14`（代码单位）。`stage_update`
+还检查时间变化的面质量通量及 RK2 源项解析解；步长减半时误差比约为 `3.93`。
 
 编译产物在 `unit_test/build/ndim1/`、`ndim2/`、`ndim3/`。
 框架编译为测试专用静态库，排除 `src/main.cpp`；每个测试只链接它实际引用的对象。

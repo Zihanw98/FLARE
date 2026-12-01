@@ -226,6 +226,8 @@ void equivalence(const std::string& reconstruction)
         hd_source::ConstantGravityParams g{};
         g.acceleration[0] = 0.02;
         auto sources = hd_source::SourceList{hd_source::make_constant_gravity(g)};
+        // Compare the same legacy gravity on both paths; LTS RK2 has no stage callback yet.
+        sources[0].stage_update = {};
         const double h = step(a, solver, cfg, 0.0, 1e-4, sources);
         CHECK(h == step(b, solver, cfg, 0.0, h, sources, hd_time::TimeIntegrator::RK2));
         same(a, b);

@@ -15,7 +15,7 @@ namespace hd_source
     {
         using hd_core::MeshBlock;
         using hd_core::Conserved;
-        using FaceMass = std::array<std::vector<double>, hd_core::NDIM>;
+        using FaceMass = std::array<hd_core::FaceField<double>, hd_core::NDIM>;
 
         void constant_gravity_work(const ConstantGravityParams& params, const MeshBlock& mesh,
             const std::vector<const MeshBlock*>& stages, const std::vector<double>& weights,
@@ -41,8 +41,8 @@ namespace hd_source
                         left_arm = center - left;
                         right_arm = right - center;
                     }
-                    const double mass_displacement = mass[d].at(lower_face) * left_arm
-                                                   + mass[d].at(upper_face) * right_arm;
+                    const double mass_displacement = mass[d].faces.at(lower_face) * left_arm
+                                                   + mass[d].faces.at(upper_face) * right_arm;
                     double old_momentum = 0.0;
                     for (std::size_t s = 0; s < stages.size(); ++s)
                         old_momentum += weights[s] * stages[s]->cells[flat].U[hd_core::MOMDEN(d)];
@@ -153,7 +153,7 @@ namespace hd_source
                     0.5 * initial.cells[flat].U[hd_core::RHO] + 0.5 * candidate.cells[flat].U[hd_core::RHO]) : 0.0;
                 const auto [left, right] = initial.cell_face_pos(0, i + initial.nghost[0]);
                 delta[flat][hd_core::ENERGY] += shell_face_work(left, right, enclosed, shell_mass,
-                    mass[0].at(i), mass[0].at(i+1)) / volume;
+                    mass[0].faces.at(i), mass[0].faces.at(i+1)) / volume;
                 enclosed += shell_mass;
             }
             // The ordinary source already contributed dt * sum_s w_s (rho v)_s g_s.

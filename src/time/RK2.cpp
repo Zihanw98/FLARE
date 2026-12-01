@@ -108,10 +108,23 @@ namespace hd_time
         hydro::StarPressureCache initial_pressure, trial_pressure;
         if (star_pressure_cache) initial_pressure = *star_pressure_cache;
         double rate0, source_limit0;
-        auto [dt_rhs_0, rhs_0] = evaluate_RHS(mesh,time,spatial_scheme,source_list,solver,cfg,
-                                             cfl,rate0,source_limit0,
-                                             star_pressure_cache ? &initial_pressure : nullptr);
-        // 使用目标 CFL 选步长，同时遵守当前源项上限、上一步建议和外部时间上限。
+        const bool has_stage_source = std::any_of(
+            source_list.begin(), source_list.end(),
+            [](const hd_source::SourceTerm& source) {
+                return static_cast<bool>(source.stage_update);
+            }
+        );
+
+        std::array<hydro::FaceFlux, hd_core::NDIM> flux0, flux1;
+        std::array<hd_core::FaceField<double>, hd_core::NDIM> transferred_mass;
+
+        auto [dt_rhs_0, rhs_0] = evaluate_RHS(
+            mesh, time, spatial_scheme, source_list, solver, cfg,
+            cfl, rate0, source_limit0,
+            star_pressure_cache ? &initial_pressure : nullptr,
+            has_stage_source ? &flux0 : nullptr
+        );
+
         double dt = std::min({dt_limit, dt_next, dt_rhs_0});
 
         for(long long attempt = 0; attempt <= cfg.integrator_retry_max; attempt++)
@@ -122,7 +135,44 @@ namespace hd_time
                 throw std::runtime_error("RK2 timestep cannot advance time");
             auto mesh_trial = performance::measure(performance::Section::MeshCopy, [&] { return mesh; });
             try {
-                add_scaled_rhs(mesh_trial, rhs_0, dt);
+                if (has_stage_source)
+                {
+                    for (const auto flat : mesh_trial.active_to_storage)
+                        mesh_trial.cells[flat].U += dt * rhs_0[flat];
+
+                    // Mass transfer at RK Phase I：dt * A * F_rho。
+                    for (int d = 0; d < hd_core::NDIM; ++d)
+                    {
+                        const auto& field = flux0[d];
+                        auto& mass = transferred_mass[d];
+                        if (mass.shape != field.shape) mass.allocate(field.shape);
+
+                        for (std::size_t f = 0; f < field.faces.size(); ++f)
+                        {
+                            const auto storage = hd_core::Index_add_offset(
+                                field.coordinates(f), mesh.nghost
+                            );
+                            const double area = mesh.face_area[d].at(storage);
+
+                            mass.faces[f] = dt * area * field.faces[f][hd_core::RHO];
+                        }
+                    }
+
+                    hd_source::apply_stage_sources(
+                        source_list, mesh, mesh_trial,
+                        {&mesh}, {time}, {1.0},
+                        transferred_mass, dt, cfg
+                    );
+
+                    for (const auto flat : mesh_trial.active_to_storage)
+                        hd_microphysics::refresh_thermodynamics(
+                            mesh_trial.cells[flat]
+                        );
+                }
+                else
+                {
+                    add_scaled_rhs(mesh_trial, rhs_0, dt);
+                }
             }
             catch (const std::invalid_argument&) {
                 performance::count(performance::Counter::RK2Rejected);
@@ -152,9 +202,13 @@ namespace hd_time
             double rate1, source_limit1;
             // Every retry starts from stage 0, never the rejected stage's roots.
             if (star_pressure_cache) trial_pressure = initial_pressure;
-            auto rhs_1 = evaluate_RHS(mesh_trial,time+dt,spatial_scheme,source_list,solver,cfg,
-                                                 cfl,rate1,source_limit1,
-                                                 star_pressure_cache ? &trial_pressure : nullptr).second;
+            auto rhs_1 = evaluate_RHS(
+                mesh_trial, time + dt,
+                spatial_scheme, source_list, solver, cfg,
+                cfl, rate1, source_limit1,
+                star_pressure_cache ? &trial_pressure : nullptr,
+                has_stage_source ? &flux1 : nullptr
+            ).second;
             const double inverse_dt = std::max(rate0, rate1);
             const double actual_cfl = dt * inverse_dt;
             const double source_limit = std::min(source_limit0, source_limit1);
@@ -174,7 +228,54 @@ namespace hd_time
             }
 
             try {
-                auto candidate = combine_rk2(mesh, mesh_trial, rhs_1, dt);
+                auto candidate = has_stage_source
+                    ? mesh
+                    : combine_rk2(mesh, mesh_trial, rhs_1, dt);
+
+                if (has_stage_source)
+                {
+                    for (const auto flat : candidate.active_to_storage)
+                    {
+                        candidate.cells[flat].U =
+                            mesh.cells[flat].U
+                            + (0.5 * dt) * (rhs_0[flat] + rhs_1[flat]);
+                    }
+
+                    for (int d = 0; d < hd_core::NDIM; ++d)
+                    {
+                        const auto& field0 = flux0[d];
+                        const auto& field1 = flux1[d];
+                        auto& mass = transferred_mass[d];
+                        if (mass.shape != field0.shape) mass.allocate(field0.shape);
+
+                        for (std::size_t f = 0; f < field0.faces.size(); ++f)
+                        {
+                            const auto storage = hd_core::Index_add_offset(
+                                field0.coordinates(f), mesh.nghost
+                            );
+                            const double area = mesh.face_area[d].at(storage);
+
+                            mass.faces[f] = 0.5 * dt * area
+                                * (field0.faces[f][hd_core::RHO]
+                                + field1.faces[f][hd_core::RHO]);
+                        }
+                    }
+
+                    hd_source::apply_stage_sources(
+                        source_list, mesh, candidate,
+                        {&mesh, &mesh_trial},
+                        {time, time + dt},
+                        {0.5, 0.5},
+                        transferred_mass, dt, cfg
+                    );
+
+                    candidate.synchronize_dual_energy();
+
+                    for (const auto flat : candidate.active_to_storage)
+                        hd_microphysics::refresh_thermodynamics(
+                            candidate.cells[flat]
+                        );
+                }
                 mesh.cells.swap(candidate.cells);
                 if (star_pressure_cache) star_pressure_cache->swap(trial_pressure);
                 // 建议值不受本步 dt_limit 截断，避免碰到输出/终止时刻后一直使用小步长。

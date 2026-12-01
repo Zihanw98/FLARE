@@ -65,13 +65,13 @@ namespace hd_time
             throw std::runtime_error("Euler time step cannot advance time");
         if(has_stage_source)
         {
-            std::array<std::vector<double>, hd_core::NDIM> transferred_mass;
+            std::array<hd_core::FaceField<double>, hd_core::NDIM> transferred_mass;
 
             for (int d = 0; d < hd_core::NDIM; ++d)
             {
                 const auto& field = face_flux[d];
                 auto& mass = transferred_mass[d];
-                mass.resize(field.faces.size());
+                mass.allocate(field.shape);
 
                 for (std::size_t f = 0; f < field.faces.size(); ++f)
                 {
@@ -79,7 +79,7 @@ namespace hd_time
                     const auto storage = hd_core::Index_add_offset(local, mesh.nghost);
                     const double area = mesh.face_area[d].at(storage);
 
-                    mass[f] = dt * area * field.faces[f][hd_core::RHO];
+                    mass.faces[f] = dt * area * field.faces[f][hd_core::RHO];
                 }
             }
 

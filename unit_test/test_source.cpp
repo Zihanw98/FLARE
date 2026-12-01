@@ -4,6 +4,7 @@
 #include "time/integrator.h"
 #include "hydro/riemann/riemann.h"
 #include "hydro/riemann/hll.h"
+#include "hydro/riemann/exact.h"
 #include "physcon/constants.h"
 #include <limits>
 
@@ -158,7 +159,8 @@ void spherical_energy_balance(double inner_radius, hd_source::SphericalGravityPa
     CHECK(near(gas_change + potential_change, expected, 2e-12));
 }
 
-void closed_spherical_hll_steps()
+void closed_spherical_steps(hd_time::TimeIntegrator method, const char* name,
+                            const hydro::RiemannSolver& solver, bool nonuniform)
 {
     using namespace hd_core;
     MeshBlock mesh;
@@ -167,6 +169,8 @@ void closed_spherical_hll_steps()
     mesh.nghost[0] = 1;
     mesh.bc_lower[0] = mesh.bc_upper[0] = boundary::BoundaryCondition::Reflective;
     mesh.set_linear_uniform_faces(0, 0.4, 1.4);
+    if (nonuniform)
+        mesh.face[0][mesh.nghost[0]+12] = mesh.face[0][mesh.nghost[0]+11] + 1.0/384;
     mesh.allocate();
     mesh.build_geometry();
     for (const auto flat : mesh.active_to_storage)
@@ -182,12 +186,14 @@ void closed_spherical_hll_steps()
     cfg.gravity_type = 1;
     cfg.spherical_gravity_enabled = cfg.spherical_self_gravity_enabled = true;
     cfg.spherical_central_mass = 2.5;
+    cfg.time_integrator = method == hd_time::TimeIntegrator::RK2 ? "rk2"
+        : method == hd_time::TimeIntegrator::LTSEuler ? "lts_euler" : "euler";
+    cfg.lts_max_levels = 5;
     const auto sources = hd_source::make_sources(cfg, mesh, {});
     const auto initial = mesh;
-    hydro::HLLSolver solver;
     double time = 0.0, next = std::numeric_limits<double>::infinity();
     for (int step = 0; step < 32; ++step)
-        time += hd_time::advance_one_step(mesh, time, 0.001, hd_time::TimeIntegrator::Euler,
+        time += hd_time::advance_one_step(mesh, time, 0.001, method,
             hydro::SpatialScheme::Godunov, solver, sources, cfg, {}, cfg.cfl, next);
     long double gas_change = 0.0L, mass_change = 0.0L;
     for (const auto flat : mesh.active_to_storage)
@@ -202,7 +208,8 @@ void closed_spherical_hll_steps()
     CHECK(std::abs(gas_change) > 1e-3);
     CHECK(std::abs(mass_change) < 1e-12);
     CHECK(std::abs(residual) < 2e-12);
-    std::cout << "Closed spherical Euler/HLL: gas change=" << gas_change
+    std::cout << "Closed spherical " << cfg.time_integrator << '/' << name
+              << (nonuniform ? " nonuniform" : " uniform") << ": gas change=" << gas_change
               << ", gas + potential residual=" << residual << '\n';
 }
 
@@ -321,7 +328,10 @@ void gravity_selection()
         cfg.gravity_type = 0;
         CHECK(!hd_source::make_sources(cfg, mesh, {})[0].stage_update);
         cfg.gravity_type = 1;
-        expect_throw<std::invalid_argument>([&] { hd_source::make_sources(cfg, mesh, {}); });
+        if (std::string(method) == "rk2" || std::string(method) == "lts_euler")
+            CHECK(hd_source::make_sources(cfg, mesh, {})[0].stage_update);
+        else
+            expect_throw<std::invalid_argument>([&] { hd_source::make_sources(cfg, mesh, {}); });
     }
     cfg.time_integrator = "Euler";
     CHECK(hd_source::make_sources(cfg, mesh, {})[0].stage_update);
@@ -377,7 +387,13 @@ int main()
             spherical_energy_balance(0.0, {0.0, true}, false);
             spherical_energy_balance(0.4, {2.5, true}, false);
             spherical_energy_balance(0.4, {2.5, true}, true);
-            closed_spherical_hll_steps();
+            for (auto method : {hd_time::TimeIntegrator::Euler, hd_time::TimeIntegrator::RK2,
+                                hd_time::TimeIntegrator::LTSEuler})
+                for (bool nonuniform : {false, true})
+                {
+                    closed_spherical_steps(method, "HLL", hydro::HLLSolver{}, nonuniform);
+                    closed_spherical_steps(method, "Exact", hydro::ExactSolver{}, nonuniform);
+                }
             physcon::G = original_G;
         }
         gravity_selection();

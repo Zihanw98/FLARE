@@ -76,11 +76,12 @@ int main(int argc, char** argv)
         auto candidate = mesh;
         for (auto flat : mesh.active_to_storage) candidate.cells[flat].U += dt*rhs[flat];
         const auto ordinary = candidate;
-        std::array<std::vector<double>, NDIM> mass;
+        std::array<FaceField<double>, NDIM> mass;
+        mass[0].allocate(flux[0].shape);
         for (std::size_t f = 0; f < flux[0].faces.size(); ++f)
         {
             const auto index = Index_add_offset(flux[0].coordinates(f), mesh.nghost);
-            mass[0].push_back(dt * mesh.face_area[0].at(index) * flux[0].faces[f][RHO]);
+            mass[0].faces[f] = dt * mesh.face_area[0].at(index) * flux[0].faces[f][RHO];
         }
         hd_source::apply_stage_sources(sources, mesh, candidate, {&mesh}, {time}, {1.0}, mass, dt, cfg);
         long double mean_mass = 0;
@@ -88,7 +89,7 @@ int main(int argc, char** argv)
             mean_mass += 0.5L*(mesh.cells[flat].U[RHO] + candidate.cells[flat].U[RHO])*mesh.volume_cell[flat];
         const double radius = mesh.face[0][mesh.nghost[0]+mesh.nactive[0]];
         const long double boundary_step = dt*4*physcon::pi*radius*radius*flux[0].faces.back()[ENERGY]
-            - physcon::G*mean_mass/radius*mass[0].back();
+            - physcon::G*mean_mass/radius*mass[0].faces.back();
         const auto raw_residual = total_energy(candidate)-total_energy(mesh)+boundary_step;
         try
         {
@@ -116,7 +117,7 @@ int main(int argc, char** argv)
                       << ',' << thermal(mesh.cells[flat]) << ',' << thermal(ordinary.cells[flat])
                       << ',' << thermal(candidate.cells[flat])
                       << ',' << candidate.cells[flat].U[ENERGY]-ordinary.cells[flat].U[ENERGY]
-                      << ',' << mass[0][i] << ',' << mass[0][i+1] << '\n';
+                      << ',' << mass[0].faces[i] << ',' << mass[0].faces[i+1] << '\n';
             }
             std::cout << "FAILED attempted_step=" << step+1 << " time=" << time << " dt=" << dt
                       << " negative_cells=" << negative << " raw_balance_residual=" << raw_residual

@@ -116,11 +116,12 @@ int main(int argc, char** argv)
             }
             auto raw = mesh;
             for (auto flat : mesh.active_to_storage) raw.cells[flat].U += dt*rhs[flat];
-            std::array<std::vector<double>, NDIM> mass;
+            std::array<FaceField<double>, NDIM> mass;
+            mass[0].allocate(flux[0].shape);
             for (std::size_t f = 0; f < flux[0].faces.size(); ++f)
             {
                 const auto index = Index_add_offset(flux[0].coordinates(f), mesh.nghost);
-                mass[0].push_back(dt * mesh.face_area[0].at(index) * flux[0].faces[f][RHO]);
+                mass[0].faces[f] = dt * mesh.face_area[0].at(index) * flux[0].faces[f][RHO];
             }
             hd_source::apply_stage_sources(sources, mesh, raw, {&mesh}, {time}, {1.0}, mass, dt, cfg);
             long double enclosed = cfg.spherical_central_mass, outer_shell_potential = 0;
@@ -139,7 +140,7 @@ int main(int argc, char** argv)
                 - (cfg.spherical_central_mass == 0 ? 0 : physcon::G*cfg.spherical_central_mass/inner);
             const long double outward = dt*4*physcon::pi*(outer*outer*flux[0].faces.back()[ENERGY]
                 - inner*inner*flux[0].faces.front()[ENERGY])
-                + phi_outer*mass[0].back() - phi_inner*mass[0].front();
+                + phi_outer*mass[0].faces.back() - phi_inner*mass[0].faces.front();
             const long double raw_residual = gas_energy(raw)+potential_energy(raw,cfg)
                 - gas_energy(mesh)-potential_energy(mesh,cfg)+outward-heating_step;
             const double accepted_dt = hd_time::advance_one_step(mesh, time, remaining,

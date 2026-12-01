@@ -43,7 +43,11 @@ namespace hd_source
     /** @brief Add a finite conserved-state increment to a candidate after its ordinary RHS update.
      * stages and stage_weights describe the time quadrature. transferred_mass[d] contains
      * signed mass integrated over each face and over the update interval, in Godunov face order.
+     * Each field has the active face shape (nactive plus one in its normal direction), without ghosts.
      * Global Euler supplies one stage, the initial mesh, with unit weight.
+     * LTS Euler likewise supplies its frozen-source macro-step start, and mass
+     * accumulated across all substeps. RK2 supplies one stage for its predictor,
+     * then the two RHS stages with half weights for its final update.
      */
     using StageUpdateFunction = std::function<void(
         const hd_core::MeshBlock& initial,
@@ -51,7 +55,7 @@ namespace hd_source
         const std::vector<const hd_core::MeshBlock*>& stages,
         const std::vector<double>& stage_times,
         const std::vector<double>& stage_weights,
-        const std::array<std::vector<double>, hd_core::NDIM>& transferred_mass,
+        const std::array<hd_core::FaceField<double>, hd_core::NDIM>& transferred_mass,
         double dt,
         const config::SimulationConfig& cfg,
         std::vector<hd_core::Conserved>& delta_U
@@ -191,7 +195,7 @@ namespace hd_source
         const std::vector<const hd_core::MeshBlock*>& stages,
         const std::vector<double>& stage_times,
         const std::vector<double>& stage_weights,
-        const std::array<std::vector<double>, hd_core::NDIM>& transferred_mass,
+        const std::array<hd_core::FaceField<double>, hd_core::NDIM>& transferred_mass,
         double dt,
         const config::SimulationConfig& cfg
     );

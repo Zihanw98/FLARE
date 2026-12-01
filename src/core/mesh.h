@@ -217,7 +217,7 @@ namespace hd_core
         struct FaceInfo
         {
             int direction = 0;
-            // Includes ghost offsets; usable with face_area[direction].at(...)
+            // The index of upper-side neightbour. Includes ghost offsets; usable with face_area[direction].at(...)
             // and reconstruction.face(direction, ...). A periodic seam uses
             // the lower boundary coordinate, including for the last cell's upper face.
             Index storage_coordinates{};

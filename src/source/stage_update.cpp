@@ -13,7 +13,7 @@ namespace hd_source
         const std::vector<const hd_core::MeshBlock*>& stages,
         const std::vector<double>& stage_times,
         const std::vector<double>& stage_weights,
-        const std::array<std::vector<double>, hd_core::NDIM>& transferred_mass,
+        const std::array<hd_core::FaceField<double>, hd_core::NDIM>& transferred_mass,
         double dt,
         const config::SimulationConfig& cfg
     )

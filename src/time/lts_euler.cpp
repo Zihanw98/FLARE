@@ -153,6 +153,9 @@ private:
     hydro::Reconstructor method_;
     hydro::Limiter limiter_;
     bool linear_;
+    bool has_stage_source_ = false;
+    // Whole-macro-step mass transfer in Godunov face order; not consumed by local commits.
+    std::array<hd_core::FaceField<double>, hd_core::NDIM> transferred_mass_;
     int n_, independent_face_count_, max_depth_, level_buffer_;
     int deepest_ = 0;
     double macro_step_ = 0.0;
@@ -198,6 +201,8 @@ LTSEulerStep::LTSEulerStep(
       pending_flux_integral_(n_), step_start_(n_), candidate_(n_),
       source_scales_(sources.empty() ? 0 : n_), level_(n_), face_level_(independent_face_count_)
 {
+    has_stage_source_ = std::any_of(sources_.begin(), sources_.end(),
+        [](const hd_source::SourceTerm& source) { return static_cast<bool>(source.stage_update); });
     if (star_pressure_cache_) pressure_hints_ = *star_pressure_cache_;
     for (int d = 0; d < hd_core::NDIM; ++d)
     {
@@ -205,6 +210,12 @@ LTSEulerStep::LTSEulerStep(
         for (int axis = 0; axis < hd_core::NDIM; ++axis)
             count *= static_cast<std::size_t>(mesh.nactive[axis]) + (axis == d ? 1 : 0);
         pressure_hints_.ensure_size(d, count);
+        if (has_stage_source_)
+        {
+            auto shape = mesh.nactive;
+            ++shape[d];
+            transferred_mass_[d].allocate(shape);
+        }
     }
 }
 
@@ -472,6 +483,8 @@ void LTSEulerStep::reset_attempt()
         max_seen_transport_rate_[face] = initial_faces_[face].transport_rate;
     }
     std::fill(pending_flux_integral_.begin(), pending_flux_integral_.end(), Conserved{});
+    for (auto& mass : transferred_mass_)
+        std::fill(mass.faces.begin(), mass.faces.end(), 0.0);
 }
 
 bool LTSEulerStep::build_stage_view(int depth, double fraction, double stage_time)
@@ -529,6 +542,21 @@ bool LTSEulerStep::check_waves_and_accumulate_flux(int depth, double local_step)
         if (face_level_[face] == depth)
         {
             const auto integral = stage_faces_[face].flux * (local_step * face_area(face));
+            if (has_stage_source_)
+            {
+                const auto& info = mesh_.face_info[face];
+                const int d = info.direction;
+                auto local = info.storage_coordinates;
+                for (int axis = 0; axis < hd_core::NDIM; ++axis)
+                    local[axis] -= mesh_.nghost[axis];
+                transferred_mass_[d].at(local) += integral[hd_core::RHO];
+                // One independent periodic seam, two planes in the callback's layout.
+                if (local[d] == 0 && mesh_.bc_lower[d] == boundary::BoundaryCondition::Periodic)
+                {
+                    local[d] = mesh_.nactive[d];
+                    transferred_mass_[d].at(local) += integral[hd_core::RHO];
+                }
+            }
             const int left = left_cell(face), right = right_cell(face);
             if (left >= 0) pending_flux_integral_[left] -= integral;
             if (right >= 0) pending_flux_integral_[right] += integral;
@@ -582,7 +610,10 @@ bool LTSEulerStep::commit_level(int depth, double local_step)
         cell.U[hd_core::INTERNAL_ENERGY] +=
             local_step * pressure_work_[cell_index];
         if (!is_physical(cell.U)) return false;
-        cell.synchronize_dual_energy();
+        // Defer cold-cell total-energy repairs until the synchronized stage correction.
+        // Hot cells can still refresh the auxiliary internal energy for later substeps.
+        if (!has_stage_source_ || cell.U.total_energy_reliable())
+            cell.synchronize_dual_energy();
         try
         {
             hd_microphysics::refresh_thermodynamics(cell);
@@ -634,6 +665,21 @@ double LTSEulerStep::run()
         // Pipeline 3：每次重试重新分层，并恢复同步起点的全部试算状态。
         reset_attempt();
         if (!advance_level(0, 0.0, true)) continue;
+
+        if (has_stage_source_)
+        {
+            try
+            {
+                hd_source::apply_stage_sources(
+                    sources_, start_, state_, {&start_}, {time_}, {1.0},
+                    transferred_mass_, macro_step_, cfg_);
+                state_.synchronize_dual_energy();
+                for (const auto flat : state_.active_to_storage)
+                    hd_microphysics::refresh_thermodynamics(state_.cells[flat]);
+            }
+            catch (const std::invalid_argument&) { continue; }
+            catch (const std::runtime_error&) { continue; }
+        }
 
         // Pipeline 4：递归全部成功后才提交正式网格和压力历史。
         boundary::FillBoundary(state_, time_ + macro_step_, hooks_);

@@ -39,8 +39,10 @@ namespace hd_source
             throw std::invalid_argument("gravity_type must be 0 (legacy) or 1 (conservative)");
         if (cfg.gravity_type == 1
             && (cfg.constant_gravity_enabled || cfg.spherical_gravity_enabled)
-            && !utils::iequals(cfg.time_integrator, "euler"))
-            throw std::invalid_argument("gravity_type=1 currently requires time_integrator=euler");
+            && !utils::iequals(cfg.time_integrator, "euler")
+            && !utils::iequals(cfg.time_integrator, "rk2")
+            && !utils::iequals(cfg.time_integrator, "lts_euler"))
+            throw std::invalid_argument("gravity_type=1 requires time_integrator=euler, rk2 or lts_euler");
         SourceList sources;
         if(cfg.constant_gravity_enabled)
         {
