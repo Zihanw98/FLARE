@@ -2,11 +2,11 @@
 #include "nuclear.h"
 #include "core/cell.h"
 #include "core/mesh.h"
-#include "species.h"
 #include "microphysics/composition/species.h"
 #include "utils/utils.h"
 #include "physcon/constants.h"
 #include "hdmath.h"
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -16,248 +16,114 @@ Equation_of_State eos_type = Equation_of_State::IdealGas_Default;
 
 namespace
 {
+    struct ThermoResult
+    {
+        double pressure;
+        double internal_energy; // Energy per unit volume, including ionization/radiation.
+    };
+
+    double ionization_energy(const hd_core::Cell& cell, Equation_of_State model)
+    {
+        if (model != Equation_of_State::Ionized &&
+            model != Equation_of_State::Ionized_Radiative)
+            return 0.0;
+
+        double energy = 0.0;
+        for (int k = 0; k < hd_core::NCOMP; ++k)
+        {
+            const auto& species = species_table.species_active[k];
+            const double n_k = cell.U[hd_core::COMP(k)] / (species.A * physcon::m_u);
+            energy += n_k * species.energy_eV;
+        }
+        return energy * physcon::eV;
+    }
+
+    // Fixed-temperature evaluation for the four gas models. The caller prepares
+    // composition and mean molecular weight; this function does not modify cell.
+    ThermoResult evaluate_at_temperature(const hd_core::Cell& cell, Equation_of_State model)
+    {
+        const double gas_pressure = cell.U[hd_core::RHO] / cell.mean_molecular_weight
+            * physcon::R_g * cell.temperature;
+        const double thermal_energy = gas_pressure / (cell.gamma - 1.0);
+        const double radiation_energy = model == Equation_of_State::Ionized_Radiative
+            ? physcon::a_Rad * std::pow(cell.temperature, 4) : 0.0;
+        return {gas_pressure + radiation_energy / 3.0,
+                thermal_energy + ionization_energy(cell, model) + radiation_energy};
+    }
+
+    void store_internal_energy(hd_core::Cell& cell, double internal_energy)
+    {
+        cell.U[hd_core::INTERNAL_ENERGY] = internal_energy;
+        cell.U[hd_core::ENERGY] = internal_energy + cell.U.kinetic_energy();
+    }
+
     void evaluate_eos_rho_temperature(hd_core::Cell& cell, Equation_of_State model, double& pressure)
     {
-        auto rho = cell.U[hd_core::RHO];
-        auto temperature = cell.temperature;
-        const double kinetic = cell.U.kinetic_energy();
-        if(model==Equation_of_State::IdealGas_Default)
-        {
-            const auto mu = cell.mean_molecular_weight;
-            const auto gamma = cell.gamma;
-            const auto pre = rho / mu * physcon::R_g * temperature;
-            const auto internal_energy = pre / (gamma - 1);
-            cell.U[hd_core::INTERNAL_ENERGY] = internal_energy;
-            cell.U[hd_core::ENERGY] = internal_energy + kinetic;
-            pressure = pre;
-            return;
-        }
-
-        if(model==Equation_of_State::IdealGas_Mixed)
-        {
-            const auto gamma = cell.gamma;
-            auto pre = rho / cell.mean_molecular_weight * physcon::R_g * temperature;
-            const auto internal_energy = pre / (gamma - 1);
-            cell.U[hd_core::INTERNAL_ENERGY] = internal_energy;
-            cell.U[hd_core::ENERGY] = internal_energy + kinetic;
-            pressure = pre;
-            return;
-        }
-        if(model==Equation_of_State::Ionized)
-        {
-            const auto gamma = cell.gamma;
-            auto pre = rho / cell.mean_molecular_weight * physcon::R_g * temperature;
-            const auto thermal_energy = pre / (gamma - 1);
-            double ionization_energy = 0.0;
-            for(int k=0; k<hd_core::NCOMP; k++)
-            {
-                const auto& species = species_table.species_active[k];
-                const double n_k = cell.U[hd_core::COMP(k)] / (species.A * physcon::m_u);
-                ionization_energy += n_k * species.energy_eV;
-            }
-            ionization_energy *= physcon::eV;
-            const auto internal_energy = thermal_energy + ionization_energy;
-            cell.U[hd_core::INTERNAL_ENERGY] = internal_energy;
-            cell.U[hd_core::ENERGY] = internal_energy + kinetic;
-            pressure = pre;
-            return;
-        }
-        if(model==Equation_of_State::Ionized_Radiative)
-        {
-            const auto gamma = cell.gamma;
-            auto pre = rho / cell.mean_molecular_weight * physcon::R_g * temperature;
-            const auto thermal_energy = pre / (gamma - 1);
-
-            double ionization_energy = 0.0;
-            for(int k=0; k<hd_core::NCOMP; k++)
-            {
-                const auto& species = species_table.species_active[k];
-                const double n_k = cell.U[hd_core::COMP(k)] / (species.A * physcon::m_u);
-                ionization_energy += n_k * species.energy_eV;
-            }
-            ionization_energy *= physcon::eV;
-            const double radiation_energy = physcon::a_Rad * std::pow(temperature,4);
-            const auto internal_energy = thermal_energy + ionization_energy + radiation_energy;
-            cell.U[hd_core::INTERNAL_ENERGY] = internal_energy;
-            cell.U[hd_core::ENERGY] = internal_energy + kinetic;
-            pressure = pre + radiation_energy / 3.0;
-            return;
-        }
-        
+        const auto result = evaluate_at_temperature(cell, model);
+        store_internal_energy(cell, result.internal_energy);
+        pressure = result.pressure;
     }
+
     void evaluate_eos_rho_pressure(hd_core::Cell& cell, Equation_of_State model, double pressure)
     {
-        const auto rho = cell.U[hd_core::RHO];
-        const double kinetic = cell.U.kinetic_energy();
-        if(model==Equation_of_State::IdealGas_Default)
+        const double rho = cell.U[hd_core::RHO];
+        const double mu = cell.mean_molecular_weight;
+        const double gamma = cell.gamma;
+        if (model != Equation_of_State::Ionized_Radiative)
         {
-            const auto mu = cell.mean_molecular_weight;
-            const auto gamma = cell.gamma;
-            const auto temperature = pressure * mu / (rho * physcon::R_g);  //P = rho / mu * R_g(k/m_u) T
-            const auto internal_energy = pressure / (gamma - 1);
-            cell.temperature = temperature;
-            cell.U[hd_core::INTERNAL_ENERGY] = internal_energy;
-            cell.U[hd_core::ENERGY] = internal_energy + kinetic;
+            cell.temperature = pressure * mu / (rho * physcon::R_g);
+            // Use the supplied pressure directly in the analytic energy relation.
+            store_internal_energy(cell, pressure / (gamma - 1.0) + ionization_energy(cell, model));
             return;
         }
-        if(model==Equation_of_State::IdealGas_Mixed)
-        {
-            const auto gamma = cell.gamma;
-            const auto mu = cell.mean_molecular_weight;
-            const auto temperature = pressure * mu / (rho * physcon::R_g); 
-            const auto internal_energy = pressure / (gamma - 1);
-            cell.temperature = temperature;
-            cell.U[hd_core::INTERNAL_ENERGY] = internal_energy;
-            cell.U[hd_core::ENERGY] = internal_energy + kinetic;
-            return;
-        }
-        if(model==Equation_of_State::Ionized)
-        {
-            const auto gamma = cell.gamma;
-            const auto mu = cell.mean_molecular_weight;
-            const auto temperature = pressure * mu / (rho * physcon::R_g); 
 
-            cell.temperature = temperature;
-
-            const auto thermal_energy = pressure / (gamma - 1);
-            double ionization_energy = 0.0;
-            for(int k=0; k<hd_core::NCOMP; k++)
-            {
-                const auto& species = species_table.species_active[k];
-                const double n_k = cell.U[hd_core::COMP(k)] / (species.A * physcon::m_u);
-                ionization_energy += n_k * species.energy_eV;
-            }
-            ionization_energy *= physcon::eV;
-            const auto internal_energy = thermal_energy + ionization_energy;
-
-            cell.U[hd_core::INTERNAL_ENERGY] = internal_energy;
-            cell.U[hd_core::ENERGY] = internal_energy + kinetic;
-            return;
-        }
-        if(model==Equation_of_State::Ionized_Radiative)
-        {
-            const auto gamma = cell.gamma;
-            const auto mu = cell.mean_molecular_weight;
-            const auto b = rho / mu * physcon::R_g;
-            // R_g / mu = (gamma - 1) * c_V(per unit mass)
-            const double T0 = std::min(pressure/b,std::pow(3.0*pressure/physcon::a_Rad,0.25));
-            // P(T) = rho/mu * R_g * T + 1/3 a T^4
-            //f(T) = rho/mu *R_g  * T + 1/3 a T^4 - P
-            //df(T)/dT = rho/mu * R_g + 4/3 a T^3
-            auto f = [=](double T){
-                return (b * T + physcon::a_Rad / 3.0 * std::pow(T,4) - pressure)/pressure;
-            };
-            auto df = [=](double T){
-                return (b + 4.0/3.0 * physcon::a_Rad * std::pow(T,3))/pressure;
-            };
-            double ionization_energy = 0.0;
-            for(int k=0; k<hd_core::NCOMP; k++)
-            {
-                const auto& species = species_table.species_active[k];
-                const double n_k = cell.U[hd_core::COMP(k)] / (species.A * physcon::m_u);
-                ionization_energy += n_k * species.energy_eV;
-            }
-            ionization_energy *= physcon::eV;
-
-            const auto temperature = hdmath::newton_raphson(f,df,T0,1e-10,100);
-            cell.temperature = temperature;
-            
-            const auto radiation_energy = physcon::a_Rad * std::pow(temperature,4);
-            const auto thermal_energy = b * temperature / (gamma - 1);
-            
-            const auto internal_energy = thermal_energy + ionization_energy + radiation_energy;
-            cell.U[hd_core::INTERNAL_ENERGY] = internal_energy;
-            cell.U[hd_core::ENERGY] = internal_energy + kinetic;
-            return;
-        }
-        throw std::logic_error("EoS RhoP is not implemented");
+        // Fixed-composition gas + radiation: P = b*T + a*T^4/3.
+        const double b = rho / mu * physcon::R_g;
+        const double T0 = std::min(pressure / b, std::pow(3.0 * pressure / physcon::a_Rad, 0.25));
+        auto f = [=](double T) {
+            return (b * T + physcon::a_Rad / 3.0 * std::pow(T, 4) - pressure) / pressure;
+        };
+        auto df = [=](double T) {
+            return (b + 4.0 / 3.0 * physcon::a_Rad * std::pow(T, 3)) / pressure;
+        };
+        cell.temperature = hdmath::newton_raphson(f, df, T0, 1e-10, 100);
+        store_internal_energy(cell, evaluate_at_temperature(cell, model).internal_energy);
     }
+
     void evaluate_eos_rho_internal_energy(hd_core::Cell& cell, Equation_of_State model, double& pressure)
     {
-        const auto rho = cell.U[hd_core::RHO];
-        const auto internal_energy = cell.U.internal_energy();
-        if(model == Equation_of_State::IdealGas_Default)
+        const double rho = cell.U[hd_core::RHO];
+        const double mu = cell.mean_molecular_weight;
+        const double gamma = cell.gamma;
+        const double internal_energy = cell.U.internal_energy();
+        const double available_energy = internal_energy - ionization_energy(cell, model);
+        if ((model == Equation_of_State::Ionized || model == Equation_of_State::Ionized_Radiative) &&
+            (!std::isfinite(available_energy) || available_energy <= 0.0))
+            throw std::invalid_argument("EoS RhoE requires internal energy > ionization energy");
+
+        if (model != Equation_of_State::Ionized_Radiative)
         {
-            const auto mu = cell.mean_molecular_weight;
-            const auto gamma = cell.gamma;
-            const auto pre = internal_energy * (gamma - 1);
-            pressure = pre;
-            const auto temperature = pressure * mu / (rho * physcon::R_g); 
-            cell.temperature = temperature;
+            pressure = available_energy * (gamma - 1.0);
+            cell.temperature = pressure * mu / (rho * physcon::R_g);
             return;
         }
-        if(model == Equation_of_State::IdealGas_Mixed)
-        {
-            const auto gamma = cell.gamma;
-            const auto mu = cell.mean_molecular_weight;
-            const auto pre= internal_energy * (gamma - 1);
-            pressure = pre;
-            const auto temperature = pre * mu / (rho * physcon::R_g); 
-            cell.temperature = temperature;
-            return;
-        }
-        if(model == Equation_of_State::Ionized)
-        {
-            const auto gamma = cell.gamma;
-            const auto mu = cell.mean_molecular_weight;
 
-            double ionization_energy = 0.0;
-            for(int k=0; k<hd_core::NCOMP; k++)
-            {
-                const auto& species = species_table.species_active[k];
-                const double n_k = cell.U[hd_core::COMP(k)] / (species.A * physcon::m_u);
-                ionization_energy += n_k * species.energy_eV;
-            }
-            ionization_energy *= physcon::eV;
-            const auto thermal_energy = internal_energy - ionization_energy;
-            if (!std::isfinite(thermal_energy) || thermal_energy <= 0.0)
-                throw std::invalid_argument("EoS RhoE requires internal energy > ionization energy");
-            const auto pre = thermal_energy * (gamma - 1);
-            pressure = pre;
-            const auto temperature = pre * mu / (rho * physcon::R_g); 
-            cell.temperature = temperature;
-            return;
-        }
-        if(model== Equation_of_State::Ionized_Radiative)
-        {
-            const auto gamma = cell.gamma;
-            const auto mu = cell.mean_molecular_weight;
-
-
-            const auto b = rho / (mu * (gamma - 1) ) * physcon::R_g;
-
-
-            double ionization_energy = 0.0;
-            for(int k=0; k<hd_core::NCOMP; k++)
-            {
-                const auto& species = species_table.species_active[k];
-                const double n_k = cell.U[hd_core::COMP(k)] / (species.A * physcon::m_u);
-                ionization_energy += n_k * species.energy_eV;
-            }
-            ionization_energy *= physcon::eV;
-            const auto thermal_energy = internal_energy - ionization_energy;
-            if (!std::isfinite(thermal_energy) || thermal_energy <= 0.0)
-                throw std::invalid_argument("EoS RhoE requires internal energy > ionization energy");
-            const double T0 = std::min(thermal_energy/b,std::pow(thermal_energy/physcon::a_Rad,0.25));
-            // u - u_ion = b*T + a*T^4; b = rho*R_g/(mu*(gamma-1)).
-            auto f = [=](double T){
-                return (b * T + physcon::a_Rad * std::pow(T,4) - thermal_energy)/thermal_energy;
-            };
-            auto df = [=](double T){
-                return (b + 4.0 * physcon::a_Rad * std::pow(T,3))/thermal_energy;
-            };
-            const auto temperature = hdmath::newton_raphson(f,df,T0,1e-10,100);
-            cell.temperature = temperature;
-
-            const auto pre = rho / mu * physcon::R_g * temperature + physcon::a_Rad * std::pow(temperature,4) / 3.0;
-            pressure = pre;
-            
-            return;
-        }
-        throw std::logic_error("EoS RhoE is not implemented");
+        // Fixed-composition gas + radiation: u - u_ion = b*T + a*T^4.
+        const double b = rho / (mu * (gamma - 1.0)) * physcon::R_g;
+        const double T0 = std::min(available_energy / b, std::pow(available_energy / physcon::a_Rad, 0.25));
+        auto f = [=](double T) {
+            return (b * T + physcon::a_Rad * std::pow(T, 4) - available_energy) / available_energy;
+        };
+        auto df = [=](double T) {
+            return (b + 4.0 * physcon::a_Rad * std::pow(T, 3)) / available_energy;
+        };
+        cell.temperature = hdmath::newton_raphson(f, df, T0, 1e-10, 100);
+        // RhoE recovers pressure and temperature without writing either energy slot.
+        pressure = rho / mu * physcon::R_g * cell.temperature
+            + physcon::a_Rad * std::pow(cell.temperature, 4) / 3.0;
     }
-
 }
+
 void evaluate_eos(hd_core::Cell& cell, EoSInput input,
                   Equation_of_State model, double& pressure)
 {

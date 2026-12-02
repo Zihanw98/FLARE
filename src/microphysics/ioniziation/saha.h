@@ -1,2 +1,24 @@
 #pragma once
+#include <vector>
+namespace hd_core
+{
+    struct Cell;  // 前向声明，不需要包含 cell.h
+}
+namespace hd_microphysics
+{
+    struct IsotopeGroup
+    {
+        int Z;
+        int A;
+        std::vector<int> indices;
+    };
+    std::vector<IsotopeGroup> build_isotope_groups(const hd_microphysics::SpeciesTable& table);
+// Solve ionization equilibrium at the cell's current density and temperature.
+    // If the temperature is unknown, the caller supplies a trial temperature.
+    // The EOS then evaluates the internal energy density and pressure from the
+    // resulting equilibrium state. The caller uses these values to construct
+    // the energy or pressure residual and refine the trial temperature.
+    void solve_saha(hd_core::Cell& cell);
 
+    
+}

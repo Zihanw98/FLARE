@@ -42,8 +42,13 @@ void roundtrip(Equation_of_State model)
         const double ion = model == Equation_of_State::Ionized || model == Equation_of_State::Ionized_Radiative
             ? cell.U[COMP(1)] / physcon::m_u * species_table.species_active[1].energy_eV * physcon::eV : 0.0;
         const double expected_energy = pg/(gamma-1) + ion + rad;
+        const auto initial_state = cell.U.data;
         double pressure = -1;
         evaluate_eos(cell, EoSInput::RhoT, model, pressure);
+        CHECK(cell.temperature == temperature);
+        for (int k = 0; k < NVAR; ++k)
+            if (k != ENERGY && k != INTERNAL_ENERGY)
+                CHECK(cell.U[k] == initial_state[k]);
         CHECK(near(pressure, pg + rad/3, 2e-10));
         CHECK(near(cell.U[INTERNAL_ENERGY], expected_energy, 2e-10));
         CHECK(near(cell.U[ENERGY], expected_energy + cell.U.kinetic_energy(), 2e-10));
@@ -54,10 +59,17 @@ void roundtrip(Equation_of_State model)
         CHECK(near(cell.temperature, temperature, 2e-10));
         CHECK(near(cell.Get_Pressure_From_Updated_State(model), pg + rad/3, 2e-10));
         const double input_pressure = pressure;
+        // Initialization supplies rho, P and composition, with no known T or energy.
+        cell.temperature = std::numeric_limits<double>::quiet_NaN();
+        cell.U[ENERGY] = cell.U[INTERNAL_ENERGY] = 0.0;
         evaluate_eos(cell, EoSInput::RhoP, model, pressure);
         CHECK(pressure == input_pressure);
         CHECK(near(cell.temperature, temperature, 2e-10));
         CHECK(near(cell.U[INTERNAL_ENERGY], expected_energy, 2e-10));
+        CHECK(near(cell.U[ENERGY], expected_energy + cell.U.kinetic_energy(), 2e-10));
+        for (int k = 0; k < NVAR; ++k)
+            if (k != ENERGY && k != INTERNAL_ENERGY)
+                CHECK(cell.U[k] == initial_state[k]);
 
         // The explicit model must win over a conflicting global selection.
         eos_type = Equation_of_State::Ionized_Radiative;

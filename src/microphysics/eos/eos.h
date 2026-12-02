@@ -29,7 +29,9 @@ namespace hd_microphysics
     // 启动时解析配置名称（忽略大小写），未知名称抛出 invalid_argument。
     Equation_of_State parse_equation_of_state(const std::string& name);
 
-    //calculate 
+    // RhoT/RhoP write internal and total energy from the supplied temperature/pressure.
+    // RhoE preserves U and recovers temperature/pressure from U.internal_energy().
+    // Pressure is an input for RhoP (left unchanged), and an output for RhoT/RhoE.
     void evaluate_eos(
         hd_core::Cell& cell,
         EoSInput input,
