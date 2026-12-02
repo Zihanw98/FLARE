@@ -142,6 +142,69 @@ void evolve(MeshBlock& mesh, const hydro::RiemannSolver& solver, config::Simulat
     while (t < end) t += step(mesh, solver, cfg, t, std::min(cap, end - t), sources, method);
 }
 
+// Test the stage energy rate, independently of the still-unconnected macro-step
+// gravity correction. Uniform-in-space mass flux leaves rho unchanged; its
+// linear time dependence has an exact Heun integral on every local level.
+void gravity_stage_energy_rates()
+{
+    for (double mass_flux : {0.0, 0.02})
+    {
+        auto mesh = make_mesh(true, 7, false, 2, 20, 0.00625);
+        const auto initial = mesh;
+        config::SimulationConfig cfg;
+        cfg.cfl = 0.2;
+        cfg.lts_max_levels = 5;
+        cfg.reconstructor = "PCM";
+        Transport solver;
+        solver.zero_flux = true;
+        hd_source::ConstantGravityParams gravity{};
+        double work_rate = 0.0;
+        for (int d = 0; d < hd_core::NDIM; ++d)
+        {
+            gravity.acceleration[d] = -0.3 * (d + 1);
+            work_rate += gravity.acceleration[d] * mass_flux * (d + 1);
+        }
+        std::vector<int> face_calls(mesh.face_info.size());
+        hd_source::SourceTerm transport{"prescribed mass", hd_source::SourceKind::Transport, {}};
+        transport.transport_flux = [&](const auto&, std::size_t face, double time,
+                                       const auto&, auto& flux, auto&) {
+            ++face_calls[face];
+            const int d = mesh.face_info[face].direction;
+            flux[hd_core::RHO] = mass_flux * (d + 1) * (1.0 + 2.0 * time);
+        };
+        const hd_source::SourceList sources{
+            hd_source::make_constant_heating(0.2),
+            hd_source::make_constant_gravity(gravity),
+            hd_source::make_constant_heating(0.4),
+            transport
+        };
+        constexpr double time = 0.25, dt = 0.01;
+        CHECK(near(step(mesh, solver, cfg, time, dt, sources), dt));
+        for (const auto flat : mesh.active_to_storage)
+        {
+            CHECK(near(mesh.cells[flat].U[hd_core::RHO], 1.0, 2e-13));
+            CHECK(near(mesh.cells[flat].U[hd_core::ENERGY],
+                initial.cells[flat].U[hd_core::ENERGY] + 0.6 * dt
+                + work_rate * ((1.0 + 2.0 * time) * dt + dt * dt), 2e-13));
+            for (int d = 0; d < hd_core::NDIM; ++d)
+                CHECK(near(mesh.cells[flat].U[hd_core::MOMDEN(d)],
+                    initial.cells[flat].U[hd_core::MOMDEN(d)]
+                    + gravity.acceleration[d] * dt, 2e-13));
+            CHECK(mesh.cells[flat].dual_energy_correction == 0.0);
+        }
+        int low = 1000000, high = 0;
+        for (std::size_t face = 0; face < mesh.face_info.size(); ++face)
+            if (mesh.face_info[face].direction == 0)
+            {
+                low = std::min(low, face_calls[face]);
+                high = std::max(high, face_calls[face]);
+            }
+        CHECK(high > 2 * low);
+        std::cout << "LTS gravity stage rate, mass flux=" << mass_flux
+                  << ": face evaluations " << low << ".." << high << '\n';
+    }
+}
+
 double error(const MeshBlock& a, const MeshBlock& b)
 {
     double result = 0.0;
@@ -518,6 +581,7 @@ int main(int argc, char** argv)
 {
     return run_test("multilevel conservative RK2", [&] {
         CHECK(hd_time::parse_time_integrator("LTS_RK2") == hd_time::TimeIntegrator::LTSRK2);
+        gravity_stage_energy_rates();
         if (argc > 1)
         {
             const std::string path = std::string(argv[1]) + ".txt";

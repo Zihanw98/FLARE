@@ -41,7 +41,8 @@ namespace hd_source
             && (cfg.constant_gravity_enabled || cfg.spherical_gravity_enabled)
             && !utils::iequals(cfg.time_integrator, "euler")
             && !utils::iequals(cfg.time_integrator, "rk2")
-            && !utils::iequals(cfg.time_integrator, "lts_euler"))
+            && !utils::iequals(cfg.time_integrator, "lts_euler")
+            && !utils::iequals(cfg.time_integrator, "lts_rk2"))
             throw std::invalid_argument("gravity_type=1 requires time_integrator=euler, rk2 or lts_euler");
         SourceList sources;
         if(cfg.constant_gravity_enabled)

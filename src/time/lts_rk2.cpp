@@ -138,7 +138,13 @@ private:
         const hd_core::MeshBlock& stage, const std::vector<Conserved>& rates, Bound bound);
     double source_change_limit(
         const hd_core::MeshBlock& stage, const std::vector<Conserved>& rates, double trial_H);
-    double evaluate_sources(const hd_core::MeshBlock& stage, double stage_time, double trial_H);
+double evaluate_sources(
+    const hd_core::MeshBlock& stage,
+    double stage_time,
+    double trial_H,
+    int depth = -1,
+    bool endpoint = false
+);
 
     // ---------- CFL 分层与面所有权 ----------
     void promote_neighbors(int cell, int depth);
@@ -217,12 +223,17 @@ private:
     std::vector<std::vector<int>> cells_by_level_;
     std::vector<std::vector<int>> faces_needed_by_level_;
     std::vector<std::vector<int>> faces_owned_by_level_;
+    
+    std::vector<std::vector<Conserved>> source_by_term_;
+    std::vector<std::vector<Conserved>> initial_source_by_term_;
+    std::vector<std::vector<Conserved>> source_start_by_term_;
+    std::vector<std::vector<Conserved>> source_integral_;
     int deepest_ = 0;
     double macro_step_ = 0.0;
 
     hydro::ReconstructionCache reconstruction_;
     bool has_stage_source_ = false;
-    std::array<std::vector<double>, hd_core::NDIM> transferred_mass_;
+    std::array<hd_core::FaceField<double>, hd_core::NDIM> transferred_mass_;
 
     std::size_t storage_index(int cell_id) const;
 };
@@ -283,7 +294,29 @@ LTSRK2Step::LTSRK2Step(
         //因此，hints[d][index] 中的 index，是将法向为 d 的 active 面场中的所有面，按约定的展平顺序排列后得到的一维索引。
 
         if (has_stage_source_)
-            transferred_mass_[d].resize(count, 0.0);
+        {
+            auto shape = mesh.nactive;
+            ++shape[d];
+            transferred_mass_[d].allocate(shape);
+        }
+    }
+    if(has_stage_source_)
+    {
+        source_by_term_.resize(sources_.size());
+        initial_source_by_term_.resize(sources_.size());
+        source_start_by_term_.resize(sources_.size());
+        source_integral_.resize(sources_.size());
+
+        for (std::size_t s = 0; s < sources_.size(); ++s)
+        {
+            if (!sources_[s].stage_update)
+                continue;
+
+            source_by_term_[s].resize(mesh.cells.size());
+            initial_source_by_term_[s].resize(mesh.cells.size());
+            source_start_by_term_[s].resize(mesh.cells.size());
+            source_integral_[s].resize(mesh.cells.size());
+        }
     }
     for (int face = 0; face < independent_face_count_; ++face) all_faces_[face] = face;
 
@@ -461,7 +494,7 @@ double LTSRK2Step::source_change_limit(
 }
 
 double LTSRK2Step::evaluate_sources(
-    const hd_core::MeshBlock& stage, double stage_time, double trial_H)
+    const hd_core::MeshBlock& stage, double stage_time, double trial_H, int depth, bool endpoint)
 {
     performance::Scope timer(performance::Section::Sources);
     // A stage view reuses its MeshBlock object while replacing the states.
@@ -469,8 +502,54 @@ double LTSRK2Step::evaluate_sources(
     std::fill(source_.begin(), source_.end(), Conserved{});
     double limit = inf;
 
-    for (const auto& term : sources_)
+    const auto uses_stage_energy = [&](int cell) {
+        return depth < 0 || (endpoint ? level_[cell] == depth : level_[cell] >= depth);
+    };
+
+    // constant_gravity_work() and spherical_gravity_work() are linear in face mass
+    // at fixed density. A reference interval converts their output into a rate;
+    // it does not advance the simulation or change the actual local timestep.
+    const double reference_dt = 1.0;
+    std::array<hd_core::FaceField<double>, hd_core::NDIM> stage_mass;
+    std::vector<Conserved> stage_work;
+    if (has_stage_source_)
     {
+        stage_work.resize(stage.cells.size());
+        for (int d = 0; d < hd_core::NDIM; ++d)
+        {
+            auto shape = stage.nactive;
+            ++shape[d];
+            stage_mass[d].allocate(shape);
+        }
+
+        for (int face : all_faces_)
+        {
+            const int left = left_cell(face);
+            const int right = right_cell(face);
+            if (!(left >= 0 && uses_stage_energy(left)) &&
+                !(right >= 0 && uses_stage_energy(right)))
+                continue;
+
+            const auto& info = mesh_.face_info[face];
+            const int d = info.direction;
+            auto local = info.storage_coordinates;
+            for (int axis = 0; axis < hd_core::NDIM; ++axis)
+                local[axis] -= mesh_.nghost[axis];
+
+            const double area = mesh_.face_area[d].at(info.storage_coordinates);
+            const double mass = reference_dt * area * flux_[face][hd_core::RHO];
+            stage_mass[d].at(local) = mass;
+            if (local[d] == 0 && mesh_.bc_lower[d] == boundary::BoundaryCondition::Periodic)
+            {
+                local[d] = mesh_.nactive[d];
+                stage_mass[d].at(local) = mass;
+            }
+        }
+    }
+
+    for (std::size_t s = 0; s < sources_.size(); ++s)
+    {
+        const auto& term = sources_[s];
         if (term.kind == hd_source::SourceKind::Transport) continue; // 已由面通量处理。
         if (!term.func) throw std::invalid_argument("Missing LTS RK2 source function");
         std::fill(source_contribution_.begin(), source_contribution_.end(), Conserved{});
@@ -482,8 +561,37 @@ double LTSRK2Step::evaluate_sources(
         if (std::isnan(callback_limit) || callback_limit <= 0.0)
             throw std::invalid_argument("Invalid LTS RK2 source limit");
 
+        if (term.stage_update)
+        {
+            std::fill(stage_work.begin(), stage_work.end(), Conserved{});
+            // Same initial/candidate density freezes the potential. Empty stage
+            // lists skip the old-work subtraction in the two gravity functions.
+            term.stage_update(stage, stage, {}, {}, {}, stage_mass,
+                              reference_dt, cfg_, stage_work);
+            if (stage_work.size() != source_.size())
+                throw std::logic_error("Stage source resized LTS RK2 storage");
+
+            for (int cell = 0; cell < n_; ++cell)
+            {
+                if (!uses_stage_energy(cell)) continue;
+                const auto flat = storage_index(cell);
+                for (int v = 0; v < hd_core::NVAR; ++v)
+                {
+                    if (!std::isfinite(stage_work[flat][v]))
+                        throw std::runtime_error("Non-finite LTS RK2 stage work");
+                    if (v != hd_core::ENERGY && stage_work[flat][v] != 0.0)
+                        throw std::logic_error("LTS RK2 requires an energy-only gravity stage update");
+                }
+                source_contribution_[flat][hd_core::ENERGY] =
+                    stage_work[flat][hd_core::ENERGY] / reference_dt;
+            }
+        }
+
+        // Check and record the rates that are actually added, after replacement.
         limit = std::min({limit, callback_limit,
                           source_change_limit(stage, source_contribution_, trial_H)});
+        if (term.stage_update)
+            source_by_term_[s] = source_contribution_;
         for (int cell = 0; cell < n_; ++cell)
         {
             const auto flat = storage_index(cell);
@@ -579,10 +687,14 @@ void LTSRK2Step::reset_attempt()
     transport_rate_ = initial_transport_rate_;
     max_seen_transport_rate_ = initial_transport_rate_;
     source_ = initial_source_;
+    source_by_term_ = initial_source_by_term_;
+
+    for (auto& values : source_integral_)
+        std::fill(values.begin(), values.end(), Conserved{});
     std::fill(pending_flux_integral_.begin(), pending_flux_integral_.end(), Conserved{});
     for(auto& mass:transferred_mass_)
     {
-        std::fill(mass.begin(),mass.end(),0.0);
+        std::fill(mass.faces.begin(),mass.faces.end(),0.0);
     }
 }
 
@@ -668,7 +780,7 @@ bool LTSRK2Step::advance_level(int depth, double fraction, bool reuse_start_stag
         if (!build_stage_view(depth, fraction, false)) return false;    //anticipate view_, now it contains cell states at the startpoint(fraction) --- only lower levels need anticipation
         solve_faces(view_, faces_needed_by_level_[depth], time_ + fraction * macro_step_); // Hydro + transport flux at the common start time.
         if (macro_step_ > evaluate_sources(
-                view_, time_ + fraction * macro_step_, macro_step_)) return false;
+                view_, time_ + fraction * macro_step_, macro_step_, depth, false)) return false;
     }
     if (!check_wave_speeds(faces_needed_by_level_[depth])) return false;
 
@@ -683,6 +795,14 @@ bool LTSRK2Step::advance_level(int depth, double fraction, bool reuse_start_stag
         base_[cell_index] = current_cell.U;
         local_step_start_[cell_index] = fraction;
         source_start_[cell_index] = source_[flat];
+        for (std::size_t s = 0; s < sources_.size(); ++s)
+        {
+            if (!sources_[s].stage_update)
+                continue;
+
+            source_start_by_term_[s][flat] =
+                source_by_term_[s][flat];
+        }
 
         Conserved flux_balance{};
         double div_velocity_balance = 0.0;
@@ -736,7 +856,7 @@ bool LTSRK2Step::advance_level(int depth, double fraction, bool reuse_start_stag
     solve_faces(view_, faces_owned_by_level_[depth], time_ + end_fraction * macro_step_); // Hydro + transport endpoint flux; reused by following steps starting here.
     if (!check_wave_speeds(faces_owned_by_level_[depth]) ||
         macro_step_ > evaluate_sources(
-            view_, time_ + end_fraction * macro_step_, macro_step_)) return false;
+            view_, time_ + end_fraction * macro_step_, macro_step_,depth,true)) return false;
 
     for (int face : faces_owned_by_level_[depth])
     {
@@ -755,6 +875,12 @@ bool LTSRK2Step::advance_level(int depth, double fraction, bool reuse_start_stag
             for(int axis = 0; axis<hd_core::NDIM; axis++)
             {
                 face_coordinates[axis] -= mesh_.nghost[axis];
+            }
+            transferred_mass_[d].at(face_coordinates) += integral[hd_core::RHO];    
+            if(face_coordinates[d] == 0 && mesh_.bc_lower[d] == boundary::BoundaryCondition::Periodic)
+            {
+                face_coordinates[d] = mesh_.nactive[d];
+                transferred_mass_[d].at(face_coordinates) += integral[hd_core::RHO];
             }
             
         }
@@ -803,13 +929,25 @@ bool LTSRK2Step::advance_level(int depth, double fraction, bool reuse_start_stag
         
         
         if (!is_physical(cell.U)) return false;
-        cell.synchronize_dual_energy();
+        if (!has_stage_source_ || cell.U.total_energy_reliable())
+            cell.synchronize_dual_energy();
         try
         {
             hd_microphysics::refresh_thermodynamics(cell);
         }
         catch (const std::invalid_argument&) { return false; }
         catch (const std::runtime_error&) { return false; }
+
+        for (std::size_t s = 0; s < sources_.size(); ++s)
+        {
+            if (!sources_[s].stage_update)
+                continue;
+
+            source_integral_[s][flat] +=
+                (source_start_by_term_[s][flat]
+                + source_by_term_[s][flat])
+                * (0.5 * local_step);
+        }
         pending_flux_integral_[cell_index] = Conserved{};
     }
     return true;
@@ -825,6 +963,7 @@ double LTSRK2Step::run()
     initial_hints_ = hints_;
     const double source_limit = evaluate_sources(start_, time_, 0.0);
     initial_source_ = source_;
+    initial_source_by_term_ = source_by_term_;
 
     double minimum_local_dt = inf;
     hydro::max_inverse_dt = 0.0;
@@ -868,6 +1007,70 @@ double LTSRK2Step::run()
             continue;
         }
 
+        ///Decrease the face-mass-flux stage work that is added to the energy, and add the work of the entire step which is calculated by the total face mass flux. 
+        if (has_stage_source_)
+        {
+            try
+                {
+            std::vector<Conserved> stage_work(state_.cells.size());
+
+            for (std::size_t s = 0; s < sources_.size(); ++s)
+            {
+                const auto& term = sources_[s];
+                if (!term.stage_update)
+                    continue;
+
+                std::fill(stage_work.begin(), stage_work.end(), Conserved{});
+
+                term.stage_update(
+                    start_, state_,
+                    {}, {}, {},
+                    transferred_mass_,
+                    macro_step_,
+                    cfg_,
+                    stage_work
+                );
+                if (stage_work.size() != state_.cells.size())
+                    throw std::logic_error("Stage source resized LTS RK2 storage");
+
+                for (const auto flat : state_.active_to_storage)
+                {
+                    for (int v = 0; v < hd_core::NVAR; ++v)
+                    {
+                        if (!std::isfinite(stage_work[flat][v]))
+                            throw std::runtime_error("Non-finite LTS RK2 stage work");
+
+                        if (v != hd_core::ENERGY && stage_work[flat][v] != 0.0)
+                            throw std::logic_error(
+                                "LTS RK2 requires an energy-only gravity stage update");
+                    }
+                }
+
+                for (const auto flat : state_.active_to_storage)
+                {
+                    state_.cells[flat].U[hd_core::ENERGY] +=
+                        stage_work[flat][hd_core::ENERGY]
+                        - source_integral_[s][flat][hd_core::ENERGY];
+                }
+            }
+                    state_.synchronize_dual_energy();
+
+                    for (const auto flat : state_.active_to_storage)
+                        hd_microphysics::refresh_thermodynamics(
+                            state_.cells[flat]);
+                }
+                catch (const std::invalid_argument&)
+                {
+                    performance::count(performance::Counter::RK2Rejected);
+                    continue;
+                }
+                catch (const std::runtime_error&)
+                {
+                    performance::count(performance::Counter::RK2Rejected);
+                    continue;
+                }
+        }
+        //Then original LTS_RK2 without stage source
         boundary::FillBoundary(state_, time_ + macro_step_, hooks_);
         mesh_.cells.swap(state_.cells);
         if (star_pressure_cache_) star_pressure_cache_->swap(hints_);
