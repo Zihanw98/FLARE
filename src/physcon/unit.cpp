@@ -41,5 +41,7 @@ namespace physcon
         a_Rad = 4.0 * sigma_SB / c;
         R_g = k_B / m_u;
         eV = eV_ / unit_energy;
+        h = h_ / (unit_energy * unit_time);
+        m_e = m_e_ / (unit_mass);
     }
 }

@@ -6,6 +6,7 @@ namespace hd_core
 }
 namespace hd_microphysics
 {
+    struct SpeciesTable;
     struct IsotopeGroup
     {
         int Z;
