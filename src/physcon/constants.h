@@ -37,4 +37,12 @@ namespace physcon
     
     inline double eV = eV_;
     
+    constexpr double m_e_ = 9.1093837e-28;
+
+    inline double m_e = m_e_;
+
+    constexpr double h_ = 6.62607015e-27;
+
+    inline double h = h_;
+    
 }

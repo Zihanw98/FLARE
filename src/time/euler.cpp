@@ -75,7 +75,7 @@ namespace hd_time
 
                 for (std::size_t f = 0; f < field.faces.size(); ++f)
                 {
-                    const auto local = field.coordinates(f);
+                    const auto local = field.coordinates(f);    
                     const auto storage = hd_core::Index_add_offset(local, mesh.nghost);
                     const double area = mesh.face_area[d].at(storage);
 
