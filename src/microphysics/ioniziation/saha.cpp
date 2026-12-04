@@ -152,7 +152,8 @@ namespace hd_microphysics
                   
             };
             const double tolerance = 1e-8;
-            if(residual(x_high) >= tolerance * Y_e_max)
+            const double x_tolerance = 1e-8;
+            if(residual(x_high) > tolerance * Y_e_max)
             {
                 throw std::runtime_error("Saha: Wrong x_high");
             }
@@ -167,9 +168,16 @@ namespace hd_microphysics
                 for(int i=1; i <= 100; i++)
                 {
                     auto x_low = x_high - x_step;   
-                    if(residual(x_low)>=-tolerance * Y_e_max)
+                    auto y_low = std::exp(x_low);
+                    if(! y_low > 0.0)
                     {
-                        if(std::abs(residual(x_low)<=tolerance*Y_e_max))
+                        throw std::runtime_error("Saha: x_low underflow");
+                    }
+                    auto r_low = residual(x_low);
+                
+                    if(r_low>=-tolerance * y_low)
+                    {
+                        if(r_low<=tolerance*y_low)
                         {
                             evaluate_cell_density(work);
                             cell = work;
@@ -177,11 +185,16 @@ namespace hd_microphysics
                         }
                         else        //Root is between x_low and x_high
                         {
-                            for(int j=1;j<=100;j++)
+                            for(int j=1;j<=200;j++)
                             {
                                 auto x_mid = (x_low+x_high) / 2;
+                                auto y_mid = std::exp(x_mid);
+                                if(! y_mid>0.0)
+                                {
+                                    throw std::runtime_error("Saha: x_mid underflow");
+                                }
                                 auto r = residual(x_mid);
-                                if(std::abs(r)<=tolerance*Y_e_max)
+                                if(x_high - x_low <= x_tolerance)
                                 {
                                     evaluate_cell_density(work);
                                     cell = work;
@@ -207,8 +220,8 @@ namespace hd_microphysics
                         x_step *= 2;
                         x_high = x_low;
                     }
-                    
                 }
+                throw std::runtime_error("Saha Solve n_e: Can't find the range of Y_e");
             }
         }
     }
