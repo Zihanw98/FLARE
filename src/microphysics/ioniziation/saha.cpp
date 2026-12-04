@@ -151,13 +151,65 @@ namespace hd_microphysics
                 return Y_e - std::exp(x_trial);
                   
             };
-            for(int i=0; i <= 100; i++)
+            const double tolerance = 1e-8;
+            if(residual(x_high) >= tolerance * Y_e_max)
             {
-                auto x_low = x_high - i * x_step;
+                throw std::runtime_error("Saha: Wrong x_high");
+            }
+            if(std::abs(residual(x_high)) <= tolerance * Y_e_max)
+            {
+                evaluate_cell_density(work);
+                cell = work;
+                return;
+            }
+            else
+            {
+                for(int i=1; i <= 100; i++)
+                {
+                    auto x_low = x_high - x_step;   
+                    if(residual(x_low)>=-tolerance * Y_e_max)
+                    {
+                        if(std::abs(residual(x_low)<=tolerance*Y_e_max))
+                        {
+                            evaluate_cell_density(work);
+                            cell = work;
+                            return;
+                        }
+                        else        //Root is between x_low and x_high
+                        {
+                            for(int j=1;j<=100;j++)
+                            {
+                                auto x_mid = (x_low+x_high) / 2;
+                                auto r = residual(x_mid);
+                                if(std::abs(r)<=tolerance*Y_e_max)
+                                {
+                                    evaluate_cell_density(work);
+                                    cell = work;
+                                    return;
+                                }
+                                else
+                                {
+                                    if(r>0)         //root lies in (x_mid,x_high)
+                                    {
+                                        x_low = x_mid;
+                                    }
+                                    else            //root lies in (x_low,x_mid)
+                                    {
+                                        x_high = x_mid;
+                                    }
+                                }
+                            }
+                            throw std::runtime_error("Saha Solve n_e: The range of root of logY_e founded, but can't find the exact root in iteration limits.");
+                        }
+                    }
+                    else
+                    {
+                        x_step *= 2;
+                        x_high = x_low;
+                    }
+                    
+                }
             }
         }
-        
-        
-        
     }
 }
