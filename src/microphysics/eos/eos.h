@@ -8,6 +8,7 @@ namespace hd_core
 
 namespace hd_microphysics
 {
+    extern bool saha_enabled;
     enum struct Equation_of_State
     {
         IdealGas_Default,
@@ -30,15 +31,19 @@ namespace hd_microphysics
     Equation_of_State parse_equation_of_state(const std::string& name);
 
     // RhoT/RhoP write internal and total energy from the supplied temperature/pressure.
-    // RhoE preserves U and recovers temperature/pressure from U.internal_energy().
+    // RhoE preserves both energy slots and recovers T/P from U.internal_energy().
+    // With Saha enabled and allowed, all modes equilibrate charge states at fixed
+    // isotope mass densities and retain the solved electron abundance and mu.
+    // A failed equilibrium solve leaves cell and pressure unchanged.
     // Pressure is an input for RhoP (left unchanged), and an output for RhoT/RhoE.
     void evaluate_eos(
         hd_core::Cell& cell,
         EoSInput input,
         Equation_of_State model,
-        double& pressure);
+        double& pressure,
+        bool allow_saha = true);
 
-    //update thermodynamics states for certain cell by using rhoE, only temperature & number densities are updated
+    // Refresh through RhoE; equilibrium also updates charge-state composition.
     void refresh_thermodynamics(
         hd_core::Cell& cell,
         Equation_of_State model = eos_type);

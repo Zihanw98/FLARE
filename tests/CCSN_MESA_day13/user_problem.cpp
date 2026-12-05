@@ -51,6 +51,16 @@ void initialize(hd_core::MeshBlock& mesh, const config::SimulationConfig& cfg)
             hd_core::Primitives ambient{};
             ambient[hd_core::RHO] = atmosphere_density_cgs / units.unit_density;
             ambient[hd_core::PRE] = atmosphere_pressure_cgs / units.unit_pressure;
+            // The exterior shares the surface isotope abundances. RhoP then
+            // equilibrates its charge states at the prescribed ambient pressure.
+            if constexpr (hd_core::NCOMP > 0)
+            {
+                if (native_cells == 0)
+                    throw std::runtime_error("Atmosphere composition requires a MESA surface cell");
+                const auto& surface = mesh.at_active({native_cells - 1});
+                for (int k = 0; k < hd_core::NCOMP; ++k)
+                    ambient[hd_core::COMP(k)] = surface.U[hd_core::COMP(k)] / surface.U[hd_core::RHO];
+            }
             cell = hd_core::Cell(ambient, cfg.gamma);
         }
         else

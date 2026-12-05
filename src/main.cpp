@@ -97,6 +97,7 @@ int main(int argc, char* argv[])
         auto cfg_temp = config::ReadParameters(parameter_file);
         hd_microphysics::eos_type =
             hd_microphysics::parse_equation_of_state(cfg_temp.equation_of_state);
+        hd_microphysics::saha_enabled = cfg_temp.saha_enabled;
         hd_microphysics::initialize_species_table(cfg_temp);
         std::cout << "Loaded parameters from: "
                   << parameter_file << '\n';

@@ -1,0 +1,24 @@
+# All isotopes in the MESA profile; prot is combined with h1 by the reader.
+# H-/HI/HII and both helium isotopes have charge ladders in the current table.
+# Heavy isotopes currently have neutral entries only (no metal ionization).
+neut 0 0
+h1 -1 1
+he3 0 2
+he4 0 2
+c12 0 0
+n14 0 0
+o16 0 0
+ne20 0 0
+mg24 0 0
+si28 0 0
+s32 0 0
+ar36 0 0
+ca40 0 0
+ti44 0 0
+cr48 0 0
+cr60 0 0
+fe52 0 0
+fe54 0 0
+fe56 0 0
+co56 0 0
+ni56 0 0

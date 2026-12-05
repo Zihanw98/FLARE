@@ -1655,7 +1655,8 @@ namespace hydro
                 // Convert this sampled state once; flux uses the resulting energies directly.
                 hd_core::Cell context;
                 context.gamma = interfaceState.gamma;
-                const auto U = context.to_Conserved(interfaceState.W, model);
+                // The sampled energy must use the same frozen fractions as the waves.
+                const auto U = context.to_Conserved(interfaceState.W, model, false);
                 result = physical_flux(interfaceState.W, U, direction);
             }
             if (pressure_hint) *pressure_hint = solved_pressure;

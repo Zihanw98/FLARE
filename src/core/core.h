@@ -138,7 +138,7 @@ namespace hd_core
          * @throws std::invalid_argument If the resulting non-vacuum state fails validation.
          */
         Conserved to_Conserved_Default(double gamma) const;
-        // Recompute only specific internal energy through the global EoS (RhoP).
+        // Recompute only specific internal energy through frozen-composition RhoP.
         // Call after changing rho, pressure or composition; failed conversion leaves this unchanged.
         void update_internal_energy(double gamma);
         /**

@@ -410,6 +410,8 @@ void check_energy_selection_and_failure()
 int main(int argc, char** argv)
 {
     return run_test("Cell EoS conversion isolation and RhoP state retention", [&] {
+        // These analytic references assume the supplied charge fractions are frozen.
+        hd_microphysics::saha_enabled = false;
         if constexpr (hd_core::NCOMP == 2)
         {
             CHECK(argc == 2);

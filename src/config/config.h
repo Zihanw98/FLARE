@@ -93,6 +93,8 @@ namespace config
 
         std::string equation_of_state = "IdealGas_Default";
         double mean_molecular_weight_default = 1.0;
+
+        bool saha_enabled = true; ///< Equilibrate charge states for Ionized/Ionized_Radiative EoS.
     };
     /**
      * @brief Read and validate a key=value simulation parameter file.

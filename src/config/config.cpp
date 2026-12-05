@@ -228,8 +228,10 @@ namespace config
             }},
             {"mean_molecular_weight_default",[&cfg](const std::string& v){
                 cfg.mean_molecular_weight_default = parse_value<double>(v);
+            }},
+            {"saha_enabled",[&cfg](const std::string& v){
+                cfg.saha_enabled = parse_value<bool>(v);
             }
-
             }
         };
 

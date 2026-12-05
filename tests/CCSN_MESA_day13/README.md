@@ -77,7 +77,7 @@ This filters the saved log only; the numerical code still performs its usual
 per-step diagnostics. Check `output_long/check.json` for completion and the
 validation results after the run finishes.
 
-The hydrodynamic model remains the Newtonian ideal gas used by `CCSN_Simple`:
+The legacy configurations above use the Newtonian ideal gas used by `CCSN_Simple`:
 MESA total pressure is converted using the configured gamma=5/3; MESA `gamma1`,
 specific internal energy, composition and radiation EOS are not evolved. The
 single-shell injection is very concentrated (~0.00778 M_sun), so any high speeds
@@ -118,3 +118,61 @@ step cap. The framework saves the final snapshot and then reports
 that specific termination is expected only if step 1,000,000 was saved.
 Validate its outputs with
 `python3 check.py --parameters parameters_million.txt --expect-steps 1000000`.
+
+## Saha equilibrium run
+
+`parameters_saha.txt` enables `Ionized_Radiative` and `saha_enabled=true` with
+global RK2. `parameters_saha_lts_rk2.txt` uses the same physical setup with two
+LTS RK2 levels and a snapshot after each synchronized step. Both retain all
+2,599 original stellar shells, the 100 atmosphere shells, the 4.00126-solar-mass
+inner cut, gravity, and the 1.6e51 erg bomb. The target is 0.1 seconds after
+injection. Native narrow shells and the nested Saha/temperature solves make
+this a costly test; starting it does not imply the target time has been reached.
+
+Build the separate 27-component executable from the repository root:
+
+```bash
+make -j4 PROBLEM_DIR=tests/CCSN_MESA_day13 CPPFLAGS=-DHD_NCOMP=27 \
+  BUILD_DIR=tests/CCSN_MESA_day13/.build_saha \
+  TARGET=tests/CCSN_MESA_day13/.build_saha/flare
+cd tests/CCSN_MESA_day13
+mkdir -p output_saha_lts_rk2
+stdbuf -oL .build_saha/flare -par parameters_saha_lts_rk2.txt \
+  --performance-file output_saha_lts_rk2/performance.json > run_saha_lts_rk2.log 2>&1
+```
+
+`composition_saha.txt` retains every isotope from the MESA profile; `h1+prot`
+is loaded as one hydrogen isotope. The table includes H-/H I/H II and all
+three charge states of each helium isotope. **The current species table has
+only neutral entries for heavier isotopes**, so this test does not model metal
+ionization or its electron contribution. No abundances are discarded or
+renormalized. The atmosphere copies the surface isotope proportions and is
+equilibrated at its prescribed density and pressure. Its legacy 1e4 K / 0.62
+pressure prescription does not fix the final Saha/radiation temperature.
+
+Initialization preserves MESA density, pressure and velocity. RhoP derives T
+and internal energy from this EoS; it does not preserve MESA's own temperature
+or energy. The radiation term is an equilibrium EoS term, with no radiative
+diffusion, boundary luminosity or light-curve calculation in this test.
+
+The global switch is assigned before initialization. Thermodynamic refreshes
+allow Saha; reconstructed face conversions and Exact/HLL fluxes pass
+`allow_saha=false` to preserve their supplied charge fractions. The local flag
+cannot override a disabled global switch. Default compilation still uses
+`HD_NCOMP=0` for the legacy configurations.
+
+From the repository root, plot only completed snapshots listed in the log:
+
+```bash
+python3 unit_test/plot_ccsn_saha.py tests/CCSN_MESA_day13/output_saha_lts_rk2 \
+  --log tests/CCSN_MESA_day13/run_saha_lts_rk2.log
+```
+
+`output_saha_lts_rk2/diagnostics/` receives `outer_hydrogen.png`, its PDF,
+`hydrogen_history.csv` and `hydrogen_summary.json`. The latter reports actual
+elapsed physical time and whether the target was reached. The selection is
+the fixed Eulerian region `0.8 R_surface <= r < R_surface`, excluding the
+atmosphere. Fractions are relative to all hydrogen, including H-; temporal
+means use hydrogen-mass weights. The diagnostic also checks nonnegative
+thermal energy `u - u_ion - a T^4` and EoS energy closure. The legacy `check.py`
+contains ideal-gas energy references and should not be used for this EoS.

@@ -8,7 +8,7 @@
 namespace hydro
 {
     /**
-     * @brief Convert W through the global EoS, then compute the Euler flux.
+     * @brief Convert W through the global EoS with frozen composition, then compute the Euler flux.
      * @param[in] W Primitive state; valid gas or zero-density vacuum.
      * @param[in] direction Flux-normal axis in [0, hd_core::NDIM).
      * @param[in] gamma Finite ideal-gas adiabatic index greater than one.

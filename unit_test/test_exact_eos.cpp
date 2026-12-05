@@ -130,6 +130,7 @@ void integration_check()
 int main(int argc, char** argv)
 {
     return run_test("Frozen-composition exact EoS regression", [&] {
+        hd_microphysics::saha_enabled = false;
         if constexpr (NCOMP != 2)
         {
             std::cout << "Radiation tests require HD_NCOMP=2 (H I/H II); skipped\n";

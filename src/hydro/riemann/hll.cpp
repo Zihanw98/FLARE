@@ -20,8 +20,9 @@ hd_core::Conserved HLLSolver::flux(const hd_core::Primitives& left,
     Cell L, R;
     L.gamma = gamma_L;
     R.gamma = gamma_R;
-    L.Set_Conserved_From_Primitives(left);
-    R.Set_Conserved_From_Primitives(right);
+    L.Set_Conserved_From_Primitives(left, hd_microphysics::eos_type, false);
+    R.Set_Conserved_From_Primitives(right, hd_microphysics::eos_type, false);
+    // Preserve the reconstructed fractions so W and U describe the same flux state.
     // The setters retain the RhoP states; no U change requires a RhoE refresh here.
     const double vl = left[VEL(direction)], vr = right[VEL(direction)];
     const double cl = L.get_sound_speed(), cr = R.get_sound_speed();

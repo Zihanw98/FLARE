@@ -130,6 +130,7 @@ void failures(Equation_of_State model)
 int main(int argc, char** argv)
 {
     return run_test("EoS roundtrips, explicit sound-speed model and admissibility", [&] {
+        saha_enabled = false; // These analytic references assume frozen composition.
         CHECK(NCOMP == 0 || NCOMP == 2);
         config::SimulationConfig cfg;
         if constexpr (NCOMP == 2)

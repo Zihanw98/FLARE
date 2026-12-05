@@ -61,6 +61,7 @@ make -C unit_test -j4 TESTS="mesh facefield godunov" DIMENSIONS="2 3"
 | `state` | 原始量/守恒量转换、动能与压力、算术运算、真空、非法状态、各方向物理通量 |
 | `cell_conversion` | Cell 的 EoS 转换：副本隔离、Setter 保留 RhoP 热力学状态、失败时状态不变、双能量选择、全局/显式 EoS、真空；`HD_NCOMP=2` 时额外检查 H I/H II 混合物的全部四种 EoS 及组分模型构造函数的热力学状态 |
 | `eos` | RhoT/RhoP/RhoE 往返、热力学合法性、显式模型声速、真空；`HD_NCOMP=2` 时检查 Mixed/Ionized/辐射分支 |
+| `saha_eos` | `HD_NCOMP=2/3/6`：Saha 平衡的 RhoT/RhoP/RhoE 往返、低温/高温、H⁻、同位素守恒、双能量保持、配置开关、setter 的 allow_saha 透传、冻结组分的 Exact/HLL/物理通量、平衡 RK2/LTS RK2 步进、代码单位与失败回滚 |
 | `exact_eos` | `HD_NCOMP=2`：辐射通量、gamma=4/3 解析参照、稀疏波/激波/真空、接触间断、电离能输运以及周期网格守恒 |
 | `nuclear` | Nuclear 热力学转换、声速和单位变换，HLL 与两种 exact 的公开通量接口，以及初始和生成真空的界面采样 |
 | `nuclear_wave` | Nuclear 单侧波函数的理想气体解析极限、跨核密度稀疏波与真空极限、独立 Hugoniot 激波状态、导数差分、弱激波及代码单位变换；Newton/二分星区求解的正压力区间、强膨胀回退和生成真空；转折压力两侧极短积分与单侧声速 |
@@ -82,6 +83,27 @@ make -C unit_test -j4 TESTS="mesh facefield godunov" DIMENSIONS="2 3"
 | `output_boundary` | 已有边界/输出测试：多层周期 ghost、角点、用户 hook、参数读取、CSV 和输出频率 |
 
 波速和边界/输出测试源码也位于本目录：`test_wave_timestep.cpp` 和 `test_output_boundary.cpp`。
+
+Saha EoS 测试（2 为 H I/H II，3 增加 H⁻，6 再增加 He I/II/III）：
+
+```bash
+make -C unit_test -j4 check NDIM=1 CPPFLAGS=-DHD_NCOMP=2 TESTS="eos saha_eos" BUILD_DIR="$PWD/unit_test/build/saha_eos_ncomp2"
+make -C unit_test -j4 check NDIM=1 CPPFLAGS=-DHD_NCOMP=3 TESTS=saha_eos BUILD_DIR="$PWD/unit_test/build/saha_eos_ncomp3"
+make -C unit_test -j4 check NDIM=1 CPPFLAGS=-DHD_NCOMP=6 TESTS=saha_eos BUILD_DIR="$PWD/unit_test/build/saha_eos_ncomp6"
+```
+
+CCSN MESA 的外层氢诊断读取日志中已完成的快照，检查组分和、热动能非负以及
+内能与温度闭合，并生成径向图、时间曲线和 JSON/CSV 数值结果。默认仅选取
+初始恒星半径外侧 20% 的固定网格区域，不包含人工大气；氢比例的分母包含 H⁻。
+这是 Euler 区域统计，不是随流体运动的质量壳跟踪。运行中的算例也可重新执行：
+
+```bash
+python3 unit_test/plot_ccsn_saha.py tests/CCSN_MESA_day13/output_saha_lts_rk2 \
+  --log tests/CCSN_MESA_day13/run_saha_lts_rk2.log
+```
+
+构建与启动见 `tests/CCSN_MESA_day13/README.md` 的 Saha 配置说明。
+
 `unit_test/run_wave_timestep.sh` 是这个统一入口的快捷调用。
 每组是独立程序，其中波速/积分器、边界/输出组同时包含相关模块的集成回归检查。
 
@@ -175,7 +197,9 @@ MESA 保持原始六行表头格式，通过 `name_base` 匹配 `h1`、`he3`、`
 
 两个读取入口都会拒绝重复/歧义组分列、负值、超过 1 或非有限值，以及
 `|sum(X)-1| >= 1e-6` 的行。总和只包括映射到已激活物种的输入；若漏掉有显著丰度的
-核素会报错，不会自动归一化。读取阶段不调用 Saha，也不重新计算电离能或 EoS。
+核素会报错，不会自动归一化。组分列映射本身不调用 Saha；随后构造 `Cell` 时会
+通过 RhoP 调用所选 EoS。开启 Saha 的 Ionized/Ionized_Radiative 模型在此恢复平衡
+组分、温度和内能，并保留输入密度与压力。
 
 ## SNEC / FLARE thermal-bomb 对照
 

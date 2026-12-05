@@ -132,15 +132,15 @@ namespace hd_core
     }
 
     Conserved Cell::to_Conserved(const Primitives& state,
-                                hd_microphysics::Equation_of_State model) const
+                                hd_microphysics::Equation_of_State model, bool allow_saha) const
     {
         Cell work = *this;
-        work.Set_Conserved_From_Primitives(state, model);
+        work.Set_Conserved_From_Primitives(state, model, allow_saha);
         return work.U;
     }
 
     void Cell::Set_Conserved_From_Primitives(const Primitives& state,
-                                            hd_microphysics::Equation_of_State model)
+                                            hd_microphysics::Equation_of_State model, bool allow_saha)
     {
         // Only rho, v, P, X and user fields are inputs; stale specific energy is ignored.
         Primitives input = state;
@@ -167,7 +167,7 @@ namespace hd_core
             work.U[COMP(k)] = rho * input[COMP(k)];
 
         double pressure = input[PRE];
-        hd_microphysics::evaluate_eos(work, hd_microphysics::EoSInput::RhoP, model, pressure);
+        hd_microphysics::evaluate_eos(work, hd_microphysics::EoSInput::RhoP, model, pressure, allow_saha);
         work.U.validate();
         // Commit the thermodynamic result with U, only after successful conversion.
         *this = work;

@@ -23,7 +23,7 @@ namespace hydro
         hd_core::Cell context;
         context.gamma = gamma;
 
-        const hd_core::Conserved U = context.to_Conserved(W);
+        const hd_core::Conserved U = context.to_Conserved(W, hd_microphysics::eos_type, false);
         return physical_flux(W, U, direction);
     }
 

@@ -108,10 +108,12 @@ namespace hd_core
          * Its stored specific internal energy is ignored and recomputed by EoS.
          * @note Uses this Cell's gamma and default-model molecular weight without
          * modifying any members. User-defined conserved fields are copied unchanged.
+         * Set allow_saha=false to preserve the supplied charge fractions in a flux state.
          */
         Conserved to_Conserved(
             const Primitives& state,
-            hd_microphysics::Equation_of_State model = hd_microphysics::eos_type) const;
+            hd_microphysics::Equation_of_State model = hd_microphysics::eos_type,
+            bool allow_saha = true) const;
 
         /**
          * @brief Set U and retain the thermodynamic state computed by RhoP.
@@ -120,10 +122,12 @@ namespace hd_core
          * Gamma and the dual-energy correction are preserved. Vacuum replaces only U.
          * A failed conversion leaves the entire Cell unchanged. A subsequent change
          * to U still requires a thermodynamic refresh before reading cached quantities.
+         * allow_saha is forwarded to RhoP; false keeps the supplied charge fractions.
          */
         void Set_Conserved_From_Primitives(
             const Primitives& state,
-            hd_microphysics::Equation_of_State model = hd_microphysics::eos_type);
+            hd_microphysics::Equation_of_State model = hd_microphysics::eos_type,
+            bool allow_saha = true);
         double get_sound_speed(hd_microphysics::Equation_of_State model=hd_microphysics::eos_type) const;
     };
 }
