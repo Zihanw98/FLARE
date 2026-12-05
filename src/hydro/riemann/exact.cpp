@@ -156,8 +156,10 @@ namespace hydro
                 gas_fraction = b*t;
                 radiation_fraction = d*t*t*t*t;
                 e0 = energy_scale * (gas_fraction/(g-1) + 3.0*radiation_fraction);
-                double pg, pr;
-                sound_speed = velocity_scale * std::sqrt(thermo(1.0, 1.0, pg, pr).second);
+                // Reuse the initial pressure fractions without solving temperature again.
+                const double A = gas_fraction + 4.0*radiation_fraction;
+                const double B = gas_fraction/(g-1) + 12.0*radiation_fraction;
+                sound_speed = velocity_scale * std::sqrt(gas_fraction + A*(A/B));
                 if (!std::isfinite(e0) || !std::isfinite(sound_speed) || sound_speed <= 0.0)
                     throw std::runtime_error("ExactSolver: initial radiation state exceeds numerical range");
             }
@@ -525,12 +527,16 @@ namespace hydro
                     return {(p-p0)/(rho0*sound_speed)*(1.0-0.5*fundamental*x),
                             (1.0-fundamental*x)/(rho0*sound_speed)};
                 }
-                const auto [density, c] = wave_state_at_pressure(p);
                 if (p < p0)
                 {
+                    // One integral gives both density and velocity jump.
                     const auto y = integrate(0.0, std::log(p)-std::log(p0), {0.0, 0.0});
+                    const double r = std::exp(y.first), density = rho0*r;
+                    double pg, pr;
+                    const double c = velocity_scale*std::sqrt(thermo(r, z, pg, pr).second);
                     return {velocity_scale*y.second, 1.0/(density*c)};
                 }
+                const double density = wave_state_at_pressure(p).first;
                 const double r = density/rho0, D = (r-1.0)/r;
                 double pg, pr;
                 thermo(r, z, pg, pr);
@@ -820,12 +826,13 @@ namespace hydro
          * @param[in] wave Original state and EoS on this side.
          * @param[in] v_nstar Normal velocity in the star region or at the vacuum edge.
          * @param[in] pre_star Star pressure greater than the original gas pressure.
+         * @param[in] shock_speed Previously computed outer wave speed on this side.
          * @param[in] side Side of the Riemann problem being sampled.
          * @param[in] direction Normal axis in [0, hd_core::NDIM).
          * @return Primitive state at similarity coordinate x/t = 0; tangential velocities are inherited from K.
          * @pre Inputs satisfy the selected wave branch; K has positive density and pressure.
          */
-        hd_core::Primitives sample_shock(const hd_core::Primitives& K, const PressureWave& wave, double v_nstar, double pre_star, Side side, int direction);
+        hd_core::Primitives sample_shock(const hd_core::Primitives& K, const PressureWave& wave, double v_nstar, double pre_star, double shock_speed, Side side, int direction);
         /**
          * @brief Choose the contact side and sample the exact gas interface state.
          * @param[in] L Original left non-vacuum primitive state.
@@ -834,12 +841,14 @@ namespace hydro
          * @param[in] right Original right state and EoS.
          * @param[in] v_nstar Normal contact velocity.
          * @param[in] pre_star Positive converged star pressure.
+         * @param[in] left_speed Previously computed left outer wave speed.
+         * @param[in] right_speed Previously computed right outer wave speed.
          * @param[in] direction Normal axis in [0, hd_core::NDIM).
          * @return Sampled primitive state and the adiabatic index of its originating side.
          * @pre Both states and the solved star quantities are valid.
          * @note A strictly positive contact velocity selects the left side; zero selects the right.
          */
-        InterfaceState sample_interface(const hd_core::Primitives& L, const hd_core::Primitives& R, const PressureWave& left, const PressureWave& right, double v_nstar, double pre_star, int direction);
+        InterfaceState sample_interface(const hd_core::Primitives& L, const hd_core::Primitives& R, const PressureWave& left, const PressureWave& right, double v_nstar, double pre_star, double left_speed, double right_speed, int direction);
         double wave_condition(double p_star, const PressureWave& wave)
         {
             if (wave.model == Equation_of_State::IdealGas_Default
@@ -994,20 +1003,13 @@ namespace hydro
             throw std::invalid_argument("ExactSolver: unsupported equation of state");
         }
         hd_core::Primitives sample_shock(const hd_core::Primitives& K, const PressureWave& wave,
-                                         double v_nstar, double pre_star, Side side, int direction)
+                                         double v_nstar, double pre_star, double shock_speed, Side side, int direction)
         {
             if (wave.model == Equation_of_State::IdealGas_Default
                 || wave.model == Equation_of_State::IdealGas_Mixed
                 || wave.model == Equation_of_State::Ionized)
             {
-                const double gamma_K = wave.gamma;
-                const double g = gamma_K;
-                auto v_nK = K[hd_core::VEL(direction)];
-                auto pre_K = K[hd_core::PRE];
-                auto comp_ratio = pre_star / pre_K;
-                auto c_sK = wave.wave_state_at_pressure(pre_K).second;
-                auto v_shock = v_nK + (side==Side::Left? -1.0 : 1.0) * c_sK * std::sqrt((g+1)/(2*g)*comp_ratio+(g-1)/(2*g));
-                if((v_shock>0 && side==Side::Left) || (v_shock<0 && side==Side::Right))
+                if((shock_speed>0 && side==Side::Left) || (shock_speed<0 && side==Side::Right))
                 {
                     return K;
                 }
@@ -1022,8 +1024,7 @@ namespace hydro
             }
             if (wave.model == Equation_of_State::Ionized_Radiative || wave.model == Equation_of_State::Nuclear)
             {
-                const double speed = outer_wave_speed(K, wave, pre_star, side, direction);
-                if ((side == Side::Left && speed > 0.0) || (side == Side::Right && speed < 0.0)) return K;
+                if ((side == Side::Left && shock_speed > 0.0) || (side == Side::Right && shock_speed < 0.0)) return K;
                 hd_core::Primitives face = K;
                 face[hd_core::RHO] = wave.wave_state_at_pressure(pre_star).first;
                 face[hd_core::VEL(direction)] = v_nstar;
@@ -1032,7 +1033,7 @@ namespace hydro
             }
             throw std::invalid_argument("ExactSolver: unsupported equation of state");
         }
-        InterfaceState sample_interface(const hd_core::Primitives& L, const hd_core::Primitives& R, const PressureWave& left, const PressureWave& right, double v_nstar, double pre_star, int direction)
+        InterfaceState sample_interface(const hd_core::Primitives& L, const hd_core::Primitives& R, const PressureWave& left, const PressureWave& right, double v_nstar, double pre_star, double left_speed, double right_speed, int direction)
         {
             const double gamma_L = left.gamma, gamma_R = right.gamma;
             auto pre_L = L[hd_core::PRE], pre_R = R[hd_core::PRE];
@@ -1041,7 +1042,7 @@ namespace hydro
                 const double comp_ratio = pre_star / pre_L;
                 if(comp_ratio > 1)
                 {
-                    return {sample_shock(L,left,v_nstar,pre_star,Side::Left,direction),gamma_L};
+                    return {sample_shock(L,left,v_nstar,pre_star,left_speed,Side::Left,direction),gamma_L};
                 }
                 else
                 {
@@ -1053,7 +1054,7 @@ namespace hydro
                 const double comp_ratio = pre_star / pre_R;
                 if(comp_ratio>1)
                 {
-                    return {sample_shock(R,right,v_nstar,pre_star,Side::Right,direction),gamma_R};
+                    return {sample_shock(R,right,v_nstar,pre_star,right_speed,Side::Right,direction),gamma_R};
                 }
                 else
                 {
@@ -1625,7 +1626,7 @@ namespace hydro
                     interfaceState = sample_interface(
                         WL,WR,
                         *left, *right,
-                        vn_star, p_star,direction
+                        vn_star, p_star, min_wave_speed, max_wave_speed, direction
                     );
                 }
                 else

@@ -21,10 +21,22 @@ namespace hd_core
     Cell::Cell(const Primitives& state, double g)
         : gamma(g)
     {
-        Set_Conserved_From_Primitives(state);
-        if constexpr (NCOMP > 0)
-            if (U[RHO] > 0.0)
-                hd_microphysics::evaluate_cell_density(*this);
+        using hd_microphysics::Equation_of_State;
+        if (hd_microphysics::eos_type == Equation_of_State::IdealGas_Default ||
+            hd_microphysics::eos_type == Equation_of_State::Nuclear)
+        {
+            // These models do not prepare composition-derived quantities in EoS.
+            // Preserve their existing constructor behavior.
+            U = to_Conserved(state);
+            if constexpr (NCOMP > 0)
+                if (U[RHO] > 0.0)
+                    hd_microphysics::evaluate_cell_density(*this);
+        }
+        else
+        {
+            // Keep the RhoP result, including any independently solved electrons.
+            Set_Conserved_From_Primitives(state);
+        }
     }
 
     Primitives Cell::Get_Primitives(hd_microphysics::Equation_of_State model) const
@@ -122,6 +134,14 @@ namespace hd_core
     Conserved Cell::to_Conserved(const Primitives& state,
                                 hd_microphysics::Equation_of_State model) const
     {
+        Cell work = *this;
+        work.Set_Conserved_From_Primitives(state, model);
+        return work.U;
+    }
+
+    void Cell::Set_Conserved_From_Primitives(const Primitives& state,
+                                            hd_microphysics::Equation_of_State model)
+    {
         // Only rho, v, P, X and user fields are inputs; stale specific energy is ignored.
         Primitives input = state;
         input[INTERNAL_ENERGY] = 0.0;
@@ -133,7 +153,12 @@ namespace hd_core
             work.U[CONUSR(k)] = input[CONUSR(k)];
 
         const double rho = input[RHO];
-        if (rho == 0.0) return work.U;
+        if (rho == 0.0)
+        {
+            // Vacuum needs no EoS evaluation; preserve the existing cache fields.
+            U = work.U;
+            return;
+        }
 
         work.U[RHO] = rho;
         for (int d = 0; d < NDIM; ++d)
@@ -144,13 +169,8 @@ namespace hd_core
         double pressure = input[PRE];
         hd_microphysics::evaluate_eos(work, hd_microphysics::EoSInput::RhoP, model, pressure);
         work.U.validate();
-        return work.U;
-    }
-
-    void Cell::Set_Conserved_From_Primitives(const Primitives& state,
-                                            hd_microphysics::Equation_of_State model)
-    {
-        U = to_Conserved(state, model);
+        // Commit the thermodynamic result with U, only after successful conversion.
+        *this = work;
     }
 
     double Cell::get_sound_speed(hd_microphysics::Equation_of_State model) const

@@ -202,7 +202,15 @@ void check_conversion(Equation_of_State model, double temperature, double ion_fr
     Cell destination = cell;
     destination.Set_Conserved_From_Primitives(input, model);
     CHECK(destination.U.data == converted.data);
-    CHECK(metadata(destination) == metadata(before));
+    CHECK(destination.gamma == before.gamma);
+    CHECK(destination.dual_energy_correction == before.dual_energy_correction);
+    CHECK(near(destination.temperature, temperature, 1e-9));
+    CHECK(near(destination.mean_molecular_weight, mu, 1e-9));
+    CHECK(near(destination.Get_Pressure_From_Updated_State(model), input[PRE], 1e-9));
+    const auto expected_metadata = metadata(refreshed);
+    const auto stored_metadata = metadata(destination);
+    for (std::size_t k = 0; k < stored_metadata.size(); ++k)
+        CHECK(near(stored_metadata[k], expected_metadata[k], 1e-9));
 
     // Default arguments read the existing global selection at the time of the call.
     hd_microphysics::eos_type = model;
@@ -246,7 +254,21 @@ void check_conversion(Equation_of_State model, double temperature, double ion_fr
     destination = cell;
     destination.Set_Conserved_From_Primitives(input);
     CHECK(destination.U.data == converted.data);
-    CHECK(metadata(destination) == metadata(before));
+    CHECK(metadata(destination) == stored_metadata);
+    if (model != Equation_of_State::IdealGas_Default)
+    {
+        // Composition-model constructors retain the complete RhoP state too.
+        const Cell constructed(input, cell.gamma);
+        CHECK(constructed.U.data == converted.data);
+        CHECK(near(constructed.temperature, temperature, 1e-9));
+        CHECK(near(constructed.mean_molecular_weight, mu, 1e-9));
+        CHECK(constructed.Y_e_free == destination.Y_e_free);
+        CHECK(constructed.n_e_free == destination.n_e_free);
+        CHECK(constructed.Y_Ion == destination.Y_Ion);
+        CHECK(constructed.n_Ion == destination.n_Ion);
+        CHECK(constructed.n_baryon == destination.n_baryon);
+        CHECK(near(constructed.Get_Pressure_From_Updated_State(model), input[PRE], 1e-9));
+    }
     hd_microphysics::eos_type = saved_model;
 
     CHECK(std::isnan(input[INTERNAL_ENERGY]));
@@ -387,7 +409,7 @@ void check_energy_selection_and_failure()
 
 int main(int argc, char** argv)
 {
-    return run_test("Cell EoS conversion isolation and U-only setter", [&] {
+    return run_test("Cell EoS conversion isolation and RhoP state retention", [&] {
         if constexpr (hd_core::NCOMP == 2)
         {
             CHECK(argc == 2);

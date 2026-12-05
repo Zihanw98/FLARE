@@ -59,7 +59,7 @@ make -C unit_test -j4 TESTS="mesh facefield godunov" DIMENSIONS="2 3"
 | `optimization` | 转换无堆分配及原公式逐位一致；非均匀网格所有 limiter 的缓存/直接重构一致；随机 exact 通量和波速对比、压力初值复用与无效初值回退、静止气体解析通量、近真空、失败统计 |
 | `reconstruction` | PLM_corrected 在非均匀网格上的密度/压力正性、共享斜率系数、阈值连续性、低密度、各方向缓存/直接接口一致及未受限状态逐位兼容 |
 | `state` | 原始量/守恒量转换、动能与压力、算术运算、真空、非法状态、各方向物理通量 |
-| `cell_conversion` | Cell 的 EoS 转换：副本隔离、Setter 只写 U、失败时状态不变、双能量选择、全局/显式 EoS、真空；`HD_NCOMP=2` 时额外检查 H I/H II 混合物的全部四种 EoS |
+| `cell_conversion` | Cell 的 EoS 转换：副本隔离、Setter 保留 RhoP 热力学状态、失败时状态不变、双能量选择、全局/显式 EoS、真空；`HD_NCOMP=2` 时额外检查 H I/H II 混合物的全部四种 EoS 及组分模型构造函数的热力学状态 |
 | `eos` | RhoT/RhoP/RhoE 往返、热力学合法性、显式模型声速、真空；`HD_NCOMP=2` 时检查 Mixed/Ionized/辐射分支 |
 | `exact_eos` | `HD_NCOMP=2`：辐射通量、gamma=4/3 解析参照、稀疏波/激波/真空、接触间断、电离能输运以及周期网格守恒 |
 | `nuclear` | Nuclear 热力学转换、声速和单位变换，HLL 与两种 exact 的公开通量接口，以及初始和生成真空的界面采样 |

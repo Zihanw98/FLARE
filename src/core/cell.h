@@ -59,10 +59,12 @@ namespace hd_core
          * @param[in] state Primitive state to convert.
          * @param[in] g Ideal-gas adiabatic index greater than one.
          * @pre The input is a valid primitive state for g.
-         * @note Sets gamma before building U through the Setter with the global EoS model.
-         * For positive density, then initializes composition-derived members when
-         * HD_NCOMP > 0; the shared active species table must be initialized first. Temperature
-         * retains its default value; user-defined conserved fields are copied unchanged.
+         * @note Uses the global EoS model. Mixed/Ionized/Ionized_Radiative retain the
+         * Setter's RhoP temperature and composition-derived quantities. Default/Nuclear
+         * keep the existing U-only construction followed by composition-density setup
+         * when HD_NCOMP > 0; their temperature remains at its default until refreshed.
+         * The shared active species table must be initialized when composition is used.
+         * User-defined conserved fields are copied unchanged.
          * @throws std::invalid_argument If the non-vacuum conversion fails validation.
          */
         explicit Cell(const Primitives& state, double g = 5.0/3);
@@ -112,10 +114,12 @@ namespace hd_core
             hd_microphysics::Equation_of_State model = hd_microphysics::eos_type) const;
 
         /**
-         * @brief Replace only U after successful primitive-to-conserved conversion.
-         * @note Temperature, molecular weight, number densities, gamma and the
-         * dual-energy correction remain unchanged, even when conversion throws.
-         * Thermodynamic caches may therefore need an explicit EoS refresh later.
+         * @brief Set U and retain the thermodynamic state computed by RhoP.
+         * @note Positive-density states retain temperature and all other fields updated
+         * by the selected EoS; composition models also prepare number densities and mu.
+         * Gamma and the dual-energy correction are preserved. Vacuum replaces only U.
+         * A failed conversion leaves the entire Cell unchanged. A subsequent change
+         * to U still requires a thermodynamic refresh before reading cached quantities.
          */
         void Set_Conserved_From_Primitives(
             const Primitives& state,

@@ -22,8 +22,7 @@ hd_core::Conserved HLLSolver::flux(const hd_core::Primitives& left,
     R.gamma = gamma_R;
     L.Set_Conserved_From_Primitives(left);
     R.Set_Conserved_From_Primitives(right);
-    hd_microphysics::refresh_thermodynamics(L);
-    hd_microphysics::refresh_thermodynamics(R);
+    // The setters retain the RhoP states; no U change requires a RhoE refresh here.
     const double vl = left[VEL(direction)], vr = right[VEL(direction)];
     const double cl = L.get_sound_speed(), cr = R.get_sound_speed();
     const double sl = std::min(vl - cl, vr - cr);
