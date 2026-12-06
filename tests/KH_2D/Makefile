@@ -2,4 +2,4 @@
 PROBLEM_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 # Use only this problem's compile-time configuration.
 override USER_CONFIG := $(PROBLEM_DIR)/user_config.h
-include /home/u0190250/Research/FLARE/Makefile
+include $(PROBLEM_DIR)/../../Makefile

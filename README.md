@@ -36,7 +36,34 @@ configuration uses a 200 × 200 Cartesian mesh on `[0, 1] × [0, 1]`, two ghost 
 per side, `gamma = 1.4`, PLM reconstruction with the MC limiter, the exact Riemann
 solver, and RK2 time integration. It evolves to `t_end = 3.0` in code time units.
 
-Run these commands **from the repository root**:
+### Build and run inside the testcase directory
+
+Starting from the repository root, enter the KH_2D testcase and run:
+
+```sh
+cd tests/KH_2D
+make -j4
+./flare
+```
+
+The testcase Makefile selects the local `user_config.h` and `user_problem.cpp`
+automatically, so no `PROBLEM_DIR` argument is needed. It builds `./flare` and keeps
+intermediate files in `.build/`. Running `./flare` without arguments reads the
+local `parameters.txt` and writes output relative to this testcase directory.
+The KH_2D Makefile uses a relative path to the framework, so this also works after
+cloning the repository to a different location.
+
+To select the smaller configuration while still in `tests/KH_2D`, run:
+
+```sh
+./flare -par parameters_fast.txt
+```
+
+Return to the repository root with `cd ../..` before using the commands below.
+
+### Build and run from the repository root
+
+Alternatively, build and run without entering the testcase directory:
 
 ```sh
 make -j4 PROBLEM_DIR=tests/KH_2D
@@ -48,21 +75,15 @@ The first command builds `tests/KH_2D/flare` and keeps intermediate files in
 the number of simulation threads. The second command enters the problem directory
 and runs `./flare -par parameters.txt` there.
 
-Use the root Makefile as shown above: some checked-in problem Makefiles contain an
-absolute include path from the machine on which they were generated. The root
-commands work independently of those local paths.
+Some other problem Makefiles contain an absolute include path from the machine
+on which they were generated. The root commands above work independently of those
+local paths.
 
 For a smaller run, the repository also supplies a 96 × 96 configuration ending at
 `t_end = 2.0`:
 
 ```sh
 make PROBLEM_DIR=tests/KH_2D CONFIG=tests/KH_2D/parameters_fast.txt run
-```
-
-To launch the executable directly instead, run it from its problem directory:
-
-```sh
-(cd tests/KH_2D && ./flare -par parameters.txt)
 ```
 
 Without `-par`, FLARE reads `parameters.txt` in the current working directory.
