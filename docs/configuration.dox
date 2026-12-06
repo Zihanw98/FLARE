@@ -1,0 +1,250 @@
+/**
+@page configuration_parameters Configuration Parameters
+
+This reference covers every key recognized by config::ReadParameters(), the
+defaults in config::SimulationConfig, and the compile-time settings in
+`user_config.h`. It describes the current implementation, including settings that
+are parsed but do not yet affect the standard executable. Example parameter files
+override these defaults; the KH_2D example values are not framework defaults.
+
+@tableofcontents
+
+@section config_syntax Parameter-file format and conventions
+
+Run `./flare -par parameters.txt` from the problem directory. Without `-par`, the
+executable reads `parameters.txt` in the current working directory.
+
+@code{.text}
+# One assignment per line; comments may also follow a value.
+nxa = 200
+nxg = 2
+t_end = 3.0
+reconstructor = PLM
+constant_heating_enabled = false
+@endcode
+
+- Names are case-sensitive. Leading/trailing whitespace is removed; `#` starts a
+  comment. Empty lines are ignored. Every other line must contain `=`.
+- Unknown names are silently ignored. Repeated recognized names overwrite earlier
+  values. The aliases `cfl` and `cfl_desired` are an exception: specifying both is
+  an error, even if they have the same value.
+- `bool` accepts `true`, `false` (case-insensitive), `1`, or `0`. Integers and
+  floating-point values must have no trailing text. Scientific notation is valid
+  for `double` values. Strings are unquoted text; quotes and escapes are not decoded.
+- Physical quantities use the problem's code units. A problem can establish units
+  through `hooks.initialize_units` before mesh construction. In particular,
+  `t_end` and `dt_implicit` are not necessarily measured in seconds.
+- File and output paths are relative to the process working directory, except
+  `composition_activate_file`, which is relative to the parameter file's directory.
+  `make PROBLEM_DIR=tests/KH_2D run` uses the KH_2D directory as the working directory.
+- <b>Required?</b> means whether an entry must be supplied for a valid run. <b>Yes</b>
+  indicates an explicitly required key; <b>Conditional</b> states when it is required;
+  <b>No</b> means the default may be retained. A zero-initialized mesh member is not a
+  usable default when its key is required.
+- Defaults below apply after `ReadParameters()`. It initializes boundaries to
+  `periodic`; a directly constructed `SimulationConfig{}` has empty boundary strings.
+  Types are C++ storage types unless the row explains a stricter input rule.
+
+@section config_compile Compile-time problem settings
+
+These are preprocessor definitions in the problem's `user_config.h`, not keys in
+`parameters.txt`. Rebuild after changing them. The problem header is mandatory and
+is force-included by the root Makefile. The template at `src/user/user_config.h`
+does not supply missing definitions automatically.
+
+| Parameter | Type | Default value | Required? | Description |
+| --- | --- | --- | --- | --- |
+| `HD_NDIM` | Integer macro | Template: `1`; KH_2D: `2` | Yes, at compile time | Number of spatial dimensions: 1, 2, or 3. Controls which axis keys exist. Spherical geometry requires 1. |
+| `HD_NCOMP` | Integer macro | Template: `0`; KH_2D: `0` | Yes, at compile time | Number of advected species components, including separate charge states. Must match the activated species count when positive. Use 0 for the default ideal gas. |
+| `HD_NUSER` | Integer macro | Template: `0`; KH_2D: `0` | Yes, at compile time | Number of additional user components in the state. Their initialization and physical interpretation belong to the problem code. |
+
+@section config_mesh Mesh size, bounds, and geometry
+
+Only axes present in `HD_NDIM` are registered: x in 1D, x/y in 2D, and x/y/z in
+3D. Keys for absent axes are ignored. In spherical 1D, x denotes the radial
+coordinate; use `nxa`, `nxg`, `x_lower`, and `x_upper`.
+
+| Parameter | Type | Default value | Required? | Description |
+| --- | --- | --- | --- | --- |
+| `nxa` | `int` | `0` (unset) | Conditional: unless MESA initialization is enabled | Active cells along x; must be positive. Still required for a file-defined mesh. MESA derives it from profile faces. |
+| `nya` | `int` | `0` (unset) | Yes, in 2D/3D | Active cells along y; must be positive, including for a file-defined mesh. |
+| `nza` | `int` | `0` (unset) | Yes, in 3D | Active cells along z; must be positive, including for a file-defined mesh. |
+| `nxg` | `int` | `0` (unset) | Yes | Ghost cells per side along x; at least 1 for PCM and 2 for PLM variants. Required for all initialization paths. |
+| `nyg` | `int` | `0` (unset) | Yes, in 2D/3D | Ghost cells per side along y; at least 1 for PCM and 2 for PLM variants. |
+| `nzg` | `int` | `0` (unset) | Yes, in 3D | Ghost cells per side along z; at least 1 for PCM and 2 for PLM variants. |
+| `x_lower` | `double` | `0.0` (unset) | Conditional: generated mesh, without MESA | Lower x face of the active domain. Must be finite and below `x_upper`. File/MESA mesh construction replaces it. |
+| `x_upper` | `double` | `0.0` (unset) | Conditional: generated mesh, without MESA | Upper x face of the active domain. Must be finite and above `x_lower`. File/MESA mesh construction replaces it. |
+| `y_lower` | `double` | `0.0` (unset) | Conditional: generated mesh in 2D/3D | Lower active y face; finite and below `y_upper`. Not required for a file-defined mesh. |
+| `y_upper` | `double` | `0.0` (unset) | Conditional: generated mesh in 2D/3D | Upper active y face; finite and above `y_lower`. Not required for a file-defined mesh. |
+| `z_lower` | `double` | `0.0` (unset) | Conditional: generated mesh in 3D | Lower active z face; finite and below `z_upper`. Not required for a file-defined mesh. |
+| `z_upper` | `double` | `0.0` (unset) | Conditional: generated mesh in 3D | Upper active z face; finite and above `z_lower`. Not required for a file-defined mesh. |
+| `geometry` | `std::string` | `Cartesian` | No | `Cartesian` or `spherical`, case-insensitive. Spherical geometry supports only 1D and a nonnegative active inner radius. MESA initialization sets spherical geometry automatically. Cylindrical geometry is not implemented. |
+| `init_mesh_uniform_type` | `std::string` | `linear` | No | `linear` or `log`, case-insensitive. Selects generated face spacing when neither file nor MESA initialization is used. Log spacing currently requires spherical 1D with a positive inner radius. |
+
+@section config_boundaries Boundary conditions
+
+Boundary names are case-insensitive. Implemented options are `periodic`,
+`reflective`, and `user`. Periodic boundaries must be selected on both sides of an
+axis. Reflective boundaries reverse normal momentum and require the ghost count
+not to exceed the active count. `user` requires `hooks.userbc` in the problem code.
+The names `cont` and `outflow` are recognized by the parser, but their built-in
+boundary fills are not implemented and fail at runtime. Local time stepping
+requires Cartesian geometry when periodic boundaries are used.
+
+| Parameter | Type | Default value | Required? | Description |
+| --- | --- | --- | --- | --- |
+| `boundary_x_lower` | `std::string` | `periodic` | No | Boundary at the lower x face (inner radial face in spherical 1D). |
+| `boundary_x_upper` | `std::string` | `periodic` | No | Boundary at the upper x face (outer radial face in spherical 1D). |
+| `boundary_y_lower` | `std::string` | `periodic` | No | Lower y boundary; used only in 2D/3D. |
+| `boundary_y_upper` | `std::string` | `periodic` | No | Upper y boundary; used only in 2D/3D. |
+| `boundary_z_lower` | `std::string` | `periodic` | No | Lower z boundary; used only in 3D. |
+| `boundary_z_upper` | `std::string` | `periodic` | No | Upper z boundary; used only in 3D. |
+
+@section config_time Evolution and explicit time stepping
+
+| Parameter | Type | Default value | Required? | Description |
+| --- | --- | --- | --- | --- |
+| `t_end` | `double` | `1.0` | No | End time in code units; finite and positive. The final accepted step is clipped to reach this time. |
+| `maxsteps` | `std::size_t` | `100000` | No | Positive maximum number of completed steps. The executable fails if this limit is reached before `t_end`. In LTS, the main loop counts synchronized macro steps. |
+| `time_integrator` | `std::string` | `euler` | No | Case-insensitive choice: `euler` (forward Euler), `rk2` (SSP-RK2), `lts_euler`, `lts_rk2` (local time stepping), or `implicit` (backward Euler). |
+| `cfl` | `double` | `0.4` | No | Desired explicit CFL number; require `0 < cfl <= cfl_max <= 0.5`. In multiple dimensions, the step uses the combined directional wave rates. |
+| `cfl_desired` | `double` | `0.4` (same field as `cfl`) | No | Alias for `cfl`. Use one name only; including both is an error. |
+| `cfl_max` | `double` | `0.5` | No | CFL acceptance ceiling for RK2 and LTS steps; finite, no smaller than the desired CFL, and at most 0.5. The range is checked for every integrator. |
+| `integrator_retry_max` | `int` | `20` | No | Nonnegative retry limit for RK2 and LTS steps that fail acceptance checks. Zero disables retries. Global Euler does not retry; implicit integration has its own attempt policy. |
+| `lts_max_levels` | `int` | `2` | No | Maximum number of local time-step levels for `lts_euler`/`lts_rk2`; integer in [1, 16]. Consecutive levels differ by a factor of two. One level uses a common step. |
+
+@section config_hydro Hydrodynamic methods
+
+| Parameter | Type | Default value | Required? | Description |
+| --- | --- | --- | --- | --- |
+| `riemann_solver` | `std::string` | `exact` | No | Case-sensitive: `exact` uses the safeguarded Newton pressure solve; `exact_bisection` retains the bisection pressure solve; `hll` selects HLL. |
+| `riemann_tolerance` | `double` | `1e-8` | No | Finite positive relative pressure-bracket tolerance for the exact solvers. Parsed and validated even when HLL is selected. |
+| `riemann_max_iterations` | `int` | `100` | No | Positive iteration limit for exact pressure solving. Parsed and validated even when HLL is selected. |
+| `spatial_scheme` | `std::string` | `godunov` | No | Parsed and stored, but the current `main.cpp` selects Godunov directly. Changing this value does not select another spatial method. |
+| `reconstructor` | `std::string` | `PCM` | No | `PCM`, `PLM`, or `PLM_corrected`, case-insensitive. PCM is piecewise constant; PLM uses limited linear slopes. The corrected variant rescales hydrodynamic slopes to preserve positive reconstructed density/pressure. PLM variants need at least two ghost cells per side. Unknown names currently fall back to PCM in the general parser; LTS rejects them. |
+| `limiter` | `std::string` | `minmod` | No | Case-insensitive: `none`, `minmod`, `mc`, `vanleer`/`van_leer`, `mcbeta`/`mc_beta`, or `superbee`. Used by PLM variants; PCM ignores it. The name is validated for every run. `none` gives an unlimited centered slope. |
+| `limiter_beta` | `double` | `1.5` | No | Slope parameter for `mcbeta`; finite and in [1, 2]. The range is checked even when another limiter is selected. |
+
+@section config_implicit Implicit integration
+
+These controls are used when `time_integrator = implicit`. CFL settings remain
+subject to configuration validation, but `dt_implicit` controls the desired
+implicit step. Adaptive stepping here manages nonlinear convergence, not a
+time-discretization error estimate. Source timestep limits still apply.
+
+| Parameter | Type | Default value | Required? | Description |
+| --- | --- | --- | --- | --- |
+| `dt_implicit` | `double` | `0.0` (unset) | Conditional: implicit integration | Desired step and adaptive upper limit, in code time units. Must be finite and positive for implicit integration, or whenever this key is explicitly present. Omit it for an explicit run instead of setting it to zero. |
+| `implicit_adaptive` | `bool` | `true` | No | Halve the step after a failed solve, with up to 16 attempts. Successful solves using at most eight Newton iterations can grow the next step by 1.5, capped by `dt_implicit`. If false, try one fixed step, shortened only at the end time. |
+| `implicit_tolerance` | `double` | `1e-6` | No | Maximum scaled conserved-residual tolerance for Newton convergence; finite and strictly between 0 and 1. Validated for every run. |
+| `implicit_newton_max_iterations` | `int` | `60` | No | Positive maximum Newton iteration count per implicit attempt. Validated for every run. |
+| `implicit_verbose` | `bool` | `false` | No | Print each Newton residual to stderr. Basic per-attempt diagnostics are printed even when false. |
+| `implicit_report_file` | `std::string` | Empty | No | Optional CSV path for accepted/rejected attempts, iteration counts, residuals, and timings. Empty disables the CSV report. The parent directory must exist; opening the report replaces an existing file. |
+
+@section config_eos Equation of state and composition
+
+| Parameter | Type | Default value | Required? | Description |
+| --- | --- | --- | --- | --- |
+| `gamma` | `double` | `5.0 / 3.0` | No | Default gas adiabatic index; finite and greater than 1. Used by initializers that read `cfg.gamma` and by MESA state construction. File profiles supply per-cell gamma, and some EoS models recompute thermodynamic properties. |
+| `equation_of_state` | `std::string` | `IdealGas_Default` | Conditional: override for `HD_NCOMP > 0` | Case-insensitive: `IdealGas_Default`, `IdealGas_Mixed`, `Ionized`, `Ionized_Radiative`, or `Nuclear`. The default requires `HD_NCOMP = 0`. Mixed and ionized models require `HD_NCOMP > 0`; `Ionized_Radiative` includes radiation. Nuclear selects the nuclear EoS implementation. |
+| `mean_molecular_weight_default` | `double` | `1.0` | No | Parsed and stored, but not currently read by the framework's initialization or EoS code. Setting it alone does not change cell molecular weights; those are supplied by cell initialization or composition/EoS evaluation. |
+| `saha_enabled` | `bool` | `true` | No | Equilibrate ionization states for `Ionized`/`Ionized_Radiative`. False evaluates those models with the supplied charge-state composition. It does not activate Saha for other EoS models. |
+| `composition_activate_file` | `std::string` | `composition.txt` | Conditional: a readable file is required for `HD_NCOMP > 0` | Species activation table. The key may be omitted if the default file exists. Relative paths are resolved beside the parameter file. Activated charge states must total `HD_NCOMP` and include the neutral state of each selected element. Unused when `HD_NCOMP = 0`. |
+
+@section config_sources Gravity and heating
+
+Built-in sources are enabled independently and their contributions add. The
+spherical geometric source is registered automatically for spherical geometry;
+there is no separate parameter to enable it. Problems may register additional
+sources through `hooks.register_sources`.
+
+| Parameter | Type | Default value | Required? | Description |
+| --- | --- | --- | --- | --- |
+| `constant_gravity_enabled` | `bool` | `false` | No | Enable a uniform acceleration with components `gravity_x`, `gravity_y`, and `gravity_z` on compiled axes. |
+| `gravity_x` | `double` | `0.0` | No | Finite signed acceleration along x, in code acceleration units. Used by constant gravity. |
+| `gravity_y` | `double` | `0.0` | No | Finite signed acceleration along y; registered only in 2D/3D. |
+| `gravity_z` | `double` | `0.0` | No | Finite signed acceleration along z; registered only in 3D. |
+| `gravity_type` | `int` | `0` | No | `0`: legacy cell-based gravitational energy work. `1`: conservative stage work. With a built-in gravity source enabled, type 1 supports `euler`, `rk2`, `lts_euler`, and `lts_rk2`, but not `implicit`. |
+| `spherical_gravity_enabled` | `bool` | `false` | No | Enable radial gravity from central mass and, optionally, enclosed gas mass. Requires spherical geometry (currently 1D). |
+| `spherical_self_gravity_enabled` | `bool` | `false` | No | Include the enclosed gas mass in radial gravity. Has an effect only when `spherical_gravity_enabled` is true. |
+| `spherical_gravity_central_mass` | `double` | `0.0` | No | Central mass in code mass units for spherical gravity. Stored as `SimulationConfig::spherical_central_mass`; the shorter member name is not a parameter-file alias. |
+| `constant_heating_enabled` | `bool` | `false` | No | Enable the built-in constant specific heating source. |
+| `heating_rate` | `double` | `0.0` | No | Finite nonnegative energy input per unit mass per unit time. Adds `rho * heating_rate` to the energy rate when enabled. The source limits the step to 0.1 times the shortest active-cell heating timescale. Zero rate adds no heating or timestep limit. |
+
+@section config_initialization File and MESA initialization
+
+Mesh/profile paths are resolved from the working directory. File-loaded states
+are created before `hooks.initialize(mesh, cfg)`, which is still required and is
+always called. A problem initializer must preserve imported states if it intends
+to use them; an initializer such as KH_2D replaces them with its own initial data.
+
+| Parameter | Type | Default value | Required? | Description |
+| --- | --- | --- | --- | --- |
+| `init_mesh_from_file` | `bool` | `false` | No | Load active face coordinates from `init_mesh_file_name`. Requires positive active counts and ghost counts; coordinate bounds are derived from the file. Cannot be combined with MESA initialization. |
+| `init_mesh_file_name` | `std::string` | Empty | Conditional: `init_mesh_from_file = true` | Nonempty readable mesh table path. Columns are `x`, `y`, `z` for Cartesian axes or `r` for spherical 1D. Each axis needs active-count + 1 increasing faces. The framework adds ghost faces. |
+| `init_profile_from_file` | `bool` | `false` | No | Load active-cell primitive states from `init_profile_file_name` after building the mesh. May be combined with a generated or file-defined mesh, but not MESA initialization. |
+| `init_profile_file_name` | `std::string` | Empty | Conditional: `init_profile_from_file = true` | Nonempty readable profile table path. Requires `rho vx vy vz pre gamma` columns, even in 1D/2D, and one row per active cell in x-fastest storage order. Composition builds also require the applicable species columns. Generic tables use code units. |
+| `init_from_mesa_profile` | `bool` | `false` | No | Load a MESA profile and construct spherical 1D faces and states. Requires `HD_NDIM = 1`; excludes the two generic file-initialization switches. Derives `nxa`, geometry, and x bounds, but still requires `nxg`. |
+| `init_mesa_profile_name` | `std::string` | Empty | Conditional: `init_from_mesa_profile = true` | Nonempty readable MESA profile path. Native radii and gas states are converted to the configured code units. The reader uses `logR`, `dr`, `logRho`, `logP`, and `velocity`, plus applicable isotope columns. |
+| `mesa_radius_inner` | `double` | `-1.0` | No | Finite requested inner radius in code length units. A negative value retains the native inner face. Nonnegative values cut or extend the inner domain, subject to valid overlap and increasing bounds. |
+| `mesa_radius_outer` | `double` | `-1.0` | No | Finite requested outer radius in code length units. A negative value retains the native outer face. Nonnegative values cut or extend the outer domain; the resolved outer radius must exceed the inner radius. |
+
+The standard executable requests linear MESA padding with 100 cells on each
+extended side. Those padding controls are function arguments in `main.cpp`, not
+parameter-file keys. Exterior padding states need appropriate initialization by
+the problem callback.
+
+@section config_output Output
+
+| Parameter | Type | Default value | Required? | Description |
+| --- | --- | --- | --- | --- |
+| `output_directory` | `std::string` | `output` | No | Nonempty snapshot directory, created if needed. Relative to the working directory. |
+| `output_suffix` | `std::string` | `test` | No | Despite its name, this is the filename prefix: `<output_suffix>_<step>.csv`, with a step number padded to at least eight digits. Existing matching files are overwritten. |
+| `step_every` | `std::size_t` (parsed as `int`) | `10` | No | Positive completed-step interval for CSV snapshots. Also writes the initial state, first step, end time, and step limit. Diagnostic output still runs each step. Input must fit a positive `int`. |
+| `output_step_every` | `std::size_t` (parsed as `int`) | `10` (same field as `step_every`) | No | Compatibility alias for `step_every`. If both names occur, the last assignment wins. Prefer `step_every` in new files. |
+
+Performance profiling is selected with command-line options (`--performance`,
+`--performance-detail`, and `--performance-file`), not parameter-file keys. See
+@ref performance_profiling for details.
+
+@section config_kh_example KH_2D configuration
+
+The shipped `tests/KH_2D/parameters.txt` uses the following overrides. All remaining
+settings retain the defaults listed above. Compile with the accompanying
+`user_config.h` (`HD_NDIM = 2`, `HD_NCOMP = 0`, `HD_NUSER = 0`).
+
+@code{.text}
+nxa = 200
+nya = 200
+nxg = 2
+nyg = 2
+x_lower = 0.0
+x_upper = 1.0
+y_lower = 0.0
+y_upper = 1.0
+gamma = 1.4
+t_end = 3.0
+cfl = 0.4
+maxsteps = 10000
+riemann_solver = exact
+riemann_tolerance = 1e-10
+riemann_max_iterations = 200
+spatial_scheme = godunov
+reconstructor = PLM
+limiter = MC
+time_integrator = rk2
+boundary_x_lower = periodic
+boundary_x_upper = periodic
+boundary_y_lower = periodic
+boundary_y_upper = periodic
+step_every = 100
+output_directory = output/mode4_mc_rk2
+output_suffix = kh_mode4
+@endcode
+
+Build and run from the repository root:
+@code{.sh}
+make -j4 PROBLEM_DIR=tests/KH_2D
+make PROBLEM_DIR=tests/KH_2D run
+@endcode
+*/

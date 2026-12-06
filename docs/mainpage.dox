@@ -6,6 +6,14 @@ Function comments describe purpose, parameters, return values, required input
 conditions, exceptions, and relevant side effects. They document the current
 implementation rather than planned functionality.
 
+@section user_documentation User documentation
+
+- @subpage configuration_parameters "Configuration Parameters": every runtime key
+  and compile-time problem setting, with its type, default value, requirement,
+  and description. Includes the KH_2D configuration and build/run commands.
+- The repository `README.md` explains cloning FLARE, prerequisites, and the
+  KH_2D quick start, including CSV output and visualization.
+
 @section doc_navigation Reading the API
 
 - @ref hd_core "hd_core": primitive and conserved states, cells, and mesh geometry/indexing.
