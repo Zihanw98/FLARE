@@ -173,6 +173,10 @@ int main(int argc, char** argv)
             auto repeated = cell;
             solve_saha(repeated);
             check_solution(cell, repeated);
+            if (std::abs(std::log(repeated.Y_e_free / cell.Y_e_free)) >= 1e-8)
+                std::cerr << std::setprecision(17) << "Repeated Saha: rho=" << rho
+                    << " T=" << temperature << " Ye=" << cell.Y_e_free
+                    << " repeated=" << repeated.Y_e_free << '\n';
             CHECK(std::abs(std::log(repeated.Y_e_free / cell.Y_e_free)) < 1e-8);
             ++count;
         };
@@ -187,6 +191,30 @@ int main(int argc, char** argv)
                 run_case(1e-10, temperature, true, false);
                 run_case(1e-10, temperature, false, true);
             }
+        }
+
+        // Repeated equilibrium refreshes must not accumulate isotope mass drift.
+        for (double temperature : {300., 1e4, 1e6, 1e8})
+        {
+            auto cell = initial(1e-10, temperature);
+            const auto before = cell;
+            const auto groups = build_isotope_groups(species_table);
+            for (int repeat = 0; repeat < 1000; ++repeat)
+            {
+                solve_saha(cell);
+                for (const auto& group : groups)
+                {
+                    long double old_mass = 0.0, new_mass = 0.0;
+                    for (int k : group.indices)
+                    {
+                        old_mass += before.U[COMP(k)];
+                        new_mass += cell.U[COMP(k)];
+                    }
+                    CHECK(std::abs(new_mass-old_mass) <=
+                        32 * std::numeric_limits<double>::epsilon() * old_mass);
+                }
+            }
+            check_solution(before, cell);
         }
 
         // Solve the same physical cell with nontrivial M,L,t,T code units.

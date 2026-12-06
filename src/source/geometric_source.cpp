@@ -2,9 +2,17 @@
 #include "utils/performance.h"
 namespace hd_source
 {
-    SourceTerm make_geometric_source()
+    SourceTerm make_geometric_source(bool thermodynamics_updated)
     {
-        return {"geometric", SourceKind::General, geometric_source, true};
+        return {"geometric", SourceKind::General,
+            [thermodynamics_updated](const hd_core::MeshBlock& mesh, double time,
+                const config::SimulationConfig& cfg, std::vector<hd_core::Conserved>& rhs,
+                double& limit) { geometric_source(mesh, time, cfg, rhs, limit, thermodynamics_updated); }, true, {}, {},
+            [](const hd_core::MeshBlock& mesh, double time,
+                const config::SimulationConfig& cfg, std::vector<hd_core::Conserved>& rhs,
+                double& limit, const std::vector<std::size_t>& cells) {
+                geometric_source(mesh, time, cfg, rhs, limit, true, &cells);
+            }};
     }
 
     void geometric_source(
@@ -12,7 +20,9 @@ namespace hd_source
         double /*time*/,
         const config::SimulationConfig& /*cfg*/,
         std::vector<hd_core::Conserved>& rhs,
-        double& /*dt_limit*/
+        double& /*dt_limit*/,
+        bool thermodynamics_updated,
+        const std::vector<std::size_t>* selected_cells
     )
     {
         performance::Scope timer(performance::Section::Geometry);
@@ -21,25 +31,14 @@ namespace hd_source
             
             if(hd_core::NDIM==1)
             {
-                for(size_t flat = 0; flat < mesh.cells.size(); flat++)
+                const auto& cells = selected_cells ? *selected_cells : mesh.active_to_storage;
+                for(const auto flat : cells)
                 {
-                    bool is_active = true;
                     const auto index = mesh.coordinates(flat);
                     auto V = mesh.volume_cell[flat];
-                    for (int d = 0; d < hd_core::NDIM; ++d)
-                    {
-                        if (index[d] < mesh.nghost[d] || index[d] >= (mesh.nghost[d]+mesh.nactive[d]))
-                        {
-                            is_active = false;
-                            break;
-                        }
-                    }
-
-                    if (!is_active)
-                        continue;  
                     const auto& cell = mesh.cells[flat];
-                    const auto W = cell.Get_Primitives();
-                    const double p = W[hd_core::PRE];
+                    const double p = thermodynamics_updated
+                        ? cell.Get_Pressure_From_Updated_State() : cell.Get_Primitives()[hd_core::PRE];
                     
                     
                     auto index_right = index;

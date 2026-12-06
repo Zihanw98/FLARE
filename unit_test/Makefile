@@ -36,6 +36,13 @@ vpath test_%.cpp $(UNIT_DIR)
 .PHONY: ccsn-euler-gravity-audit
 ccsn-euler-gravity-audit: $(BUILD_DIR)/check_ccsn_euler_gravity
 
+.PHONY: ccsn-shell-merge-audit
+ccsn-shell-merge-audit: $(BUILD_DIR)/check_ccsn_shell_merge
+
+$(BUILD_DIR)/check_ccsn_shell_merge: $(UNIT_DIR)/check_ccsn_shell_merge.cpp $(ROOT)/tests/CCSN_MESA_day13/user_problem.cpp $(ROOT)/tests/CCSN_MESA_day13/user_config.h $(ROOT)/tests/CCSN_MESA_day13/thin_shell_merge.h $(LIBRARY)
+	@test "$(NDIM)" = 1 || { echo "CCSN audit requires NDIM=1 and HD_NCOMP=27"; exit 1; }
+	$(CXX) $(FLAGS) -include "$(ROOT)/tests/CCSN_MESA_day13/user_config.h" $(UNIT_DIR)/check_ccsn_shell_merge.cpp $(ROOT)/tests/CCSN_MESA_day13/user_problem.cpp $(LIBRARY) $(LDFLAGS) $(LDLIBS) -o "$@"
+
 $(BUILD_DIR)/check_ccsn_euler_gravity: $(UNIT_DIR)/check_ccsn_euler_gravity.cpp $(ROOT)/tests/CCSN_Hybrid_1D/user_problem.cpp $(ROOT)/tests/CCSN_Hybrid_1D/user_config.h $(LIBRARY)
 	@test "$(NDIM)" = 1 || { echo "CCSN audit requires NDIM=1"; exit 1; }
 	$(CXX) $(FLAGS) $(UNIT_DIR)/check_ccsn_euler_gravity.cpp $(ROOT)/tests/CCSN_Hybrid_1D/user_problem.cpp $(LIBRARY) $(LDFLAGS) $(LDLIBS) -o "$@"

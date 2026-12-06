@@ -1,3 +1,4 @@
+#include "utils/performance.h"
 #include "eos.h"
 #include "nuclear.h"
 #include "core/cell.h"
@@ -144,6 +145,9 @@ void evaluate_eos(hd_core::Cell& cell, EoSInput input,
         throw std::invalid_argument("Invalid EoS input enum");
     const bool use_saha = saha_enabled && allow_saha &&
         (model==Equation_of_State::Ionized || model==Equation_of_State::Ionized_Radiative);
+    // Inclusive equilibrium time includes the nested fixed-temperature Saha solves.
+    performance::Scope timer(use_saha ? performance::Section::EosEquilibrium
+                                     : performance::Section::EosFixedComposition, true);
     // Conserved validation only checks arithmetic; thermodynamic admissibility
     // belongs here. Vacuum is handled by the Cell/refresh entry points.
     cell.U.validate();
@@ -159,13 +163,19 @@ void evaluate_eos(hd_core::Cell& cell, EoSInput input,
         throw std::invalid_argument("EoS RhoP requires finite positive pressure");
     if (use_saha)
     {
+        performance::count(performance::Counter::EosSahaSolves);
         const hd_core::Cell base = cell;
         hd_core::Cell work = base;
+        double dYe_dlnT = 0.0, dUion_dlnT = 0.0;
         auto evaluate_trial = [&](double temperature) -> ThermoResult
         {
+            performance::count(performance::Counter::EosTemperatureTrials);
+            const double previous_electrons = work.Y_e_free;
             work = base;
+            work.Y_e_free = previous_electrons; // Warm start only; Saha recomputes equilibrium.
             work.temperature = temperature;
-            solve_saha(work);
+            solve_saha(work, input == EoSInput::RhoT ? nullptr : &dYe_dlnT,
+                       input == EoSInput::RhoT ? nullptr : &dUion_dlnT);
 
             const auto result = evaluate_at_temperature(work, model);
             if (!std::isfinite(work.mean_molecular_weight) || work.mean_molecular_weight <= 0.0 ||
@@ -197,7 +207,7 @@ void evaluate_eos(hd_core::Cell& cell, EoSInput input,
             {
                 target = base.U.internal_energy();
                 double minimum_ionization_energy = 0.0;
-                for (const auto& group : build_isotope_groups(species_table))
+                for (const auto& group : active_isotope_groups())
                 {
                     double isotope_density = 0.0;
                     double minimum_energy = species_table.species_active[group.indices.front()].energy_eV;
@@ -229,8 +239,9 @@ void evaluate_eos(hd_core::Cell& cell, EoSInput input,
             }
             const double scale = target != 0.0 ? std::abs(target) : available;
             constexpr double tolerance = 1e-6;
-            constexpr double x_tolerance = 1e-8;
+            constexpr double x_tolerance = 5e-9; // Lower endpoint, rather than the old bracket midpoint.
             bool thermal_nonnegative = true;
+            double last_x = 0.0, last_r = 0.0, last_derivative = 0.0;
             auto residual = [&](double x) -> double
             {
                 result = evaluate_trial(std::exp(x));
@@ -238,6 +249,15 @@ void evaluate_eos(hd_core::Cell& cell, EoSInput input,
                 const double r = (value - target) / scale;
                 if (!std::isfinite(r))
                     throw std::runtime_error("EoS Saha: nonfinite temperature residual");
+                const double gas_derivative = work.U[hd_core::RHO]*physcon::R_g
+                    *work.temperature*(work.Y_Ion+work.Y_e_free+dYe_dlnT);
+                const double radiation = model == Equation_of_State::Ionized_Radiative
+                    ? physcon::a_Rad*std::pow(work.temperature,4) : 0.0;
+                last_x = x;
+                last_r = r;
+                last_derivative = (input == EoSInput::RhoP
+                    ? gas_derivative+4.0/3.0*radiation
+                    : gas_derivative/(work.gamma-1.0)+dUion_dlnT+4.0*radiation)/scale;
                 if (input == EoSInput::RhoE)
                 {
                     const double radiation_energy = model == Equation_of_State::Ionized_Radiative
@@ -249,70 +269,64 @@ void evaluate_eos(hd_core::Cell& cell, EoSInput input,
                 return r;
             };
 
-            double x_root = x_high;
-            const double r_high = residual(x_high);
-            bool converged = std::abs(r_high) <= tolerance && thermal_nonnegative;
-            if (r_high < -tolerance)
-                throw std::runtime_error("EoS Saha: invalid upper temperature bound");
-
-            double x_low = x_high;
-            double step = std::log(2.0);
-            bool bracketed = false;
-            for (int n = 0; !converged && n < 128; ++n)
+            const double x_bound = x_high;
+            double x_low = std::isfinite(base.temperature) && base.temperature > 0.0
+                ? std::min(std::log(base.temperature), x_bound) : x_bound;
+            double r_low;
+            try { r_low = residual(x_low); }
+            catch (const std::runtime_error&)
             {
-                x_low = x_high - step;
-                if (x_low == x_high)
-                    throw std::runtime_error("EoS Saha: cannot bracket temperature within valid Saha range");
-                double r_low;
-                try
-                {
-                    r_low = residual(x_low);
-                }
-                catch (const std::runtime_error&)
-                {
-                    // A failed Saha trial is NOT a negative residual. Approach from
-                    // the valid upper state with a smaller step (e.g. at low-T underflow).
-                    step *= 0.5;
-                    continue;
-                }
-                if (std::abs(r_low) <= tolerance && thermal_nonnegative &&
-                    (r_low == 0.0 || step <= x_tolerance))
-                {
-                    x_root = x_low;
-                    converged = true;
-                    break;
-                }
-                if (r_low < 0.0)
-                {
-                    bracketed = true;
-                    break;
-                }
-                x_high = x_low;
+                // A stale guess may lie below the representable Saha range.
+                x_low = x_bound;
+                r_low = residual(x_low);
             }
-            if (!converged && !bracketed)
-                throw std::runtime_error("EoS Saha: could not bracket temperature");
-
-            for (int n = 0; !converged && n < 100; ++n)
+            x_high = x_low;
+            double r_high = r_low;
+            bool converged = r_low == 0.0 && thermal_nonnegative;
+            if (x_high == x_bound && std::abs(r_high) <= tolerance && thermal_nonnegative)
+                converged = true;
+            double step = 0.001;
+            for (int n = 0; !converged && (r_low > 0.0 || r_high < 0.0) && n < 128; ++n)
             {
-                const double x_mid = x_low + 0.5 * (x_high - x_low);
-                const double r_mid = residual(x_mid);
-                // Ionization energy can dominate u: also resolve T, not just total u.
-                if (std::abs(r_mid) <= tolerance && thermal_nonnegative &&
-                    (r_mid == 0.0 || x_high - x_low <= x_tolerance))
+                if (r_low > 0.0)
                 {
-                    x_root = x_mid;
-                    converged = true;
-                    break;
+                    const double trial = x_low - step;
+                    if (trial == x_low)
+                        throw std::runtime_error("EoS Saha: cannot bracket temperature within valid Saha range");
+                    double r;
+                    try { r = residual(trial); }
+                    catch (const std::runtime_error&) { step *= 0.5; continue; }
+                    x_low = trial;
+                    r_low = r;
                 }
-                if (x_mid == x_low || x_mid == x_high) break;
-                if (r_mid >= 0.0) x_high = x_mid;
-                else x_low = x_mid;
+                else
+                {
+                    if (x_high == x_bound)
+                        throw std::runtime_error("EoS Saha: invalid upper temperature bound");
+                    x_high = std::min(x_high + step, x_bound);
+                    r_high = residual(x_high);
+                    if (x_high == x_bound && std::abs(r_high) <= tolerance && thermal_nonnegative)
+                        converged = true;
+                }
+                step *= 2.0;
             }
             if (!converged)
-                throw std::runtime_error("EoS Saha: temperature solve did not converge");
+            {
+                if (r_low > 0.0 || r_high < 0.0)
+                    throw std::runtime_error("EoS Saha: could not bracket temperature");
+                // The lower endpoint avoids consuming more than the RhoE energy budget.
+                auto value_derivative = [&](double x) {
+                    const double r = residual(x);
+                    return std::pair<double,double>{r,last_derivative};
+                };
+                const double x_root = hdmath::bracketed_newton(value_derivative,
+                    x_low, x_high, r_low, r_high, last_x, last_r, last_derivative, x_tolerance);
+                const double r_root = residual(x_root);
+                if (std::abs(r_root) > tolerance || !thermal_nonnegative)
+                    throw std::runtime_error("EoS Saha: temperature solve did not converge");
+            }
+            // residual() already left work/result at the accepted temperature.
 
-            // The final work state must correspond to the accepted temperature.
-            result = evaluate_trial(std::exp(x_root));
         }
 
         // Common commit: RhoT/RhoP set energy; RhoE retains both input energy slots.

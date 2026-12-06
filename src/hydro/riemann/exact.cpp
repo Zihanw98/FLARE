@@ -66,6 +66,13 @@ namespace hydro
             double gas_fraction = 1.0, radiation_fraction = 0.0;
             double energy_scale, velocity_scale, e0, inner_tolerance;
             mutable std::optional<double> vacuum_value;
+            // Reuse only an identical pressure on this wave's frozen original
+            // state. Shared by wave sampling and velocity-jump evaluation;
+            // no interpolation or reuse across interfaces/time steps.
+            mutable double radiation_pressure = -1.0;
+            mutable std::pair<double, double> radiation_state{}; // {rho, c}
+            mutable double radiation_rarefaction_value = 0.0;
+            mutable double radiation_pg = 0.0, radiation_pr = 0.0; // Scaled pressures at the cached state.
             const double rho_n = hd_microphysics::nuclear_density_cgs/physcon::units.unit_density;
             double p_n,u_n;
             double p_th0;
@@ -77,6 +84,7 @@ namespace hydro
                 double lo = 0.0, hi = 1.0, t = 1.0;
                 for (int n = 0; n < 80; ++n)
                 {
+                    performance::count(performance::Counter::ExactTemperatureIterations);
                     const double t3 = t*t*t;
                     const double f = b*t + d*t*t3 - 1.0;
                     if (std::abs(f) <= 8.0 * std::numeric_limits<double>::epsilon())
@@ -169,6 +177,7 @@ namespace hydro
             // Return {e, c^2}; gas/radiation pressures are ordinary outputs.
             std::pair<double, double> thermo(double r, double p, double& pg, double& pr) const
             {
+                performance::count(performance::Counter::ExactRadiationThermo);
                 if (!std::isfinite(r) || !std::isfinite(p) || r <= 0.0 || p <= 0.0)
                     throw std::runtime_error("ExactSolver: wave left the positive EoS domain");
                 const double log_p = std::log(p);
@@ -216,44 +225,69 @@ namespace hydro
             std::pair<double, double> integrate(double from, double to,
                                                 std::pair<double, double> y) const
             {
+                performance::Scope timer(performance::Section::ExactRadiationRarefaction, true);
                 if (to > from || to < -640.0)
                     throw std::runtime_error("ExactSolver: rarefaction exceeds numerical range");
                 auto rhs = [&](double q, const std::pair<double, double>& state) {
+                    performance::count(performance::Counter::ExactRarefactionRhs);
                     const double r = std::exp(state.first), p = std::exp(q);
                     double pg, pr;
                     const double cs2 = thermo(r, p, pg, pr).second;
                     return std::pair<double, double>{p/r/cs2, p/r/std::sqrt(cs2)};
                 };
-                auto rk4 = [&](double q, const std::pair<double, double>& state, double h) {
+                // Cash-Karp 5(4): six shared RHS evaluations give the solution
+                // and local error, instead of three RK4 solves (twelve RHS).
+                auto rk54 = [&](double q, const std::pair<double, double>& state, double h,
+                                std::pair<double, double>& error) {
                     const auto a = rhs(q, state);
-                    const auto b = rhs(q+0.5*h, {state.first+0.5*h*a.first, state.second+0.5*h*a.second});
-                    const auto c = rhs(q+0.5*h, {state.first+0.5*h*b.first, state.second+0.5*h*b.second});
-                    const auto d = rhs(q+h, {state.first+h*c.first, state.second+h*c.second});
+                    const auto b = rhs(q+h/5.0, {
+                        state.first+h*a.first/5.0, state.second+h*a.second/5.0});
+                    const auto c = rhs(q+3.0*h/10.0, {
+                        state.first+h*(3.0/40.0*a.first+9.0/40.0*b.first),
+                        state.second+h*(3.0/40.0*a.second+9.0/40.0*b.second)});
+                    const auto d = rhs(q+3.0*h/5.0, {
+                        state.first+h*(3.0/10.0*a.first-9.0/10.0*b.first+6.0/5.0*c.first),
+                        state.second+h*(3.0/10.0*a.second-9.0/10.0*b.second+6.0/5.0*c.second)});
+                    const auto e = rhs(q+h, {
+                        state.first+h*(-11.0/54.0*a.first+2.5*b.first-70.0/27.0*c.first+35.0/27.0*d.first),
+                        state.second+h*(-11.0/54.0*a.second+2.5*b.second-70.0/27.0*c.second+35.0/27.0*d.second)});
+                    const auto f = rhs(q+7.0*h/8.0, {
+                        state.first+h*(1631.0/55296.0*a.first+175.0/512.0*b.first+575.0/13824.0*c.first
+                            +44275.0/110592.0*d.first+253.0/4096.0*e.first),
+                        state.second+h*(1631.0/55296.0*a.second+175.0/512.0*b.second+575.0/13824.0*c.second
+                            +44275.0/110592.0*d.second+253.0/4096.0*e.second)});
+                    constexpr double da = 37.0/378.0-2825.0/27648.0;
+                    constexpr double dc = 250.0/621.0-18575.0/48384.0;
+                    constexpr double dd = 125.0/594.0-13525.0/55296.0;
+                    constexpr double de = -277.0/14336.0, df = 512.0/1771.0-0.25;
+                    error = {
+                        h*(da*a.first+dc*c.first+dd*d.first+de*e.first+df*f.first),
+                        h*(da*a.second+dc*c.second+dd*d.second+de*e.second+df*f.second)};
                     return std::pair<double, double>{
-                        state.first+h/6.0*(a.first+2*b.first+2*c.first+d.first),
-                        state.second+h/6.0*(a.second+2*b.second+2*c.second+d.second)};
+                        state.first+h*(37.0/378.0*a.first+250.0/621.0*c.first+125.0/594.0*d.first+512.0/1771.0*f.first),
+                        state.second+h*(37.0/378.0*a.second+250.0/621.0*c.second+125.0/594.0*d.second+512.0/1771.0*f.second)};
                 };
                 double q = from, h = -0.25;
                 for (int n = 0; q > to; ++n)
                 {
+                    performance::count(performance::Counter::ExactRarefactionAttempts);
                     if (n >= 50000)
                         throw std::runtime_error("ExactSolver: rarefaction integration did not converge");
                     h = std::max(h, to-q);
                     if (q+h == q)
                         throw std::runtime_error("ExactSolver: rarefaction step underflow");
-                    const auto coarse = rk4(q, y, h);
-                    const auto half = rk4(q, y, 0.5*h);
-                    const auto fine = rk4(q+0.5*h, half, 0.5*h);
-                    const double error = std::max(std::abs(fine.first-coarse.first),
-                        std::abs(fine.second-coarse.second)/std::max(1.0, std::abs(fine.second))) / 15.0;
+                    std::pair<double, double> estimate;
+                    const auto next = rk54(q, y, h, estimate);
+                    const double error = std::max(std::abs(estimate.first),
+                        std::abs(estimate.second)/std::max(1.0, std::abs(next.second)));
                     if (!std::isfinite(error))
                         throw std::runtime_error("ExactSolver: nonfinite rarefaction integration error");
                     if (error <= inner_tolerance)
                     {
-                        y.first = fine.first+(fine.first-coarse.first)/15.0;
-                        y.second = fine.second+(fine.second-coarse.second)/15.0;
+                        y = next;
                         q = h == to-q ? to : q+h;
                     }
+                    else performance::count(performance::Counter::ExactRarefactionRejected);
                     const double factor = error > 0.0
                         ? std::clamp(0.9*std::pow(inner_tolerance/error, 0.2), 0.2, 2.0) : 2.0;
                     h = -std::min(4.0, std::abs(h)*factor);
@@ -307,7 +341,8 @@ namespace hydro
             }
 
             // State on this side's wave curve at a supplied pressure, in code units.
-            // This does not solve for star pressure or cache any sampled states.
+            // This does not solve for star pressure. Repeated radiation queries
+            // at identical pressure share this wave's last computed state.
             // All interface sampling obtains density and sound speed here.
             // At the Nuclear kink, integration may request the high-density limit.
             std::pair<double, double> wave_state_at_pressure(double p, bool high_density_limit = false) const
@@ -469,48 +504,107 @@ namespace hydro
                             sound_speed*std::pow(ratio, rarefaction_exponent)};
                 }
 
+                if (p == radiation_pressure) return radiation_state;
                 const double z = p/p0, dz = (p-p0)/p0;
+                double r, rarefaction_value = 0.0;
                 if (std::abs(dz) < 1e-7)
                 {
                     const double fundamental = radiation_fundamental_derivative();
                     const double x = (p-p0)/(rho0*sound_speed*sound_speed);
-                    const double r = 1.0+x-(fundamental-1.0)*x*x;
-                    double pg, pr;
-                    return {rho0*r, velocity_scale*std::sqrt(thermo(r, z, pg, pr).second)};
+                    r = 1.0+x-(fundamental-1.0)*x*x;
                 }
-                if (p < p0)
+                else if (p < p0)
                 {
                     const auto y = integrate(0.0, std::log(p)-std::log(p0), {0.0, 0.0});
-                    const double r = std::exp(y.first);
-                    double pg, pr;
-                    return {rho0*r, velocity_scale*std::sqrt(thermo(r, z, pg, pr).second)};
+                    r = std::exp(y.first);
+                    rarefaction_value = velocity_scale*y.second;
                 }
-
-                // H(r,z)=e(r,z)-e0-(z+1)/2*(1-1/r)=0, r>=1.
-                const double initial_e = e0/energy_scale;
-                auto H = [&](double r) {
-                    double pg, pr;
-                    return thermo(r, z, pg, pr).first - initial_e - 0.5*(z+1.0)*((r-1.0)/r);
-                };
-                double lo = 1.0, hi = 2.0;
-                for (int n = 0; H(hi) > 0.0; ++n)
+                else
                 {
-                    if (n >= 100 || !std::isfinite(hi*2.0))
-                        throw std::runtime_error("ExactSolver: cannot bracket shock density");
-                    hi *= 2.0;
-                }
-                // Resolve the compression itself, also for weak shocks.
-                for (int n = 0; n < 160; ++n)
-                {
-                    const double r = lo+0.5*(hi-lo);
-                    if (r == lo || r == hi || hi-lo <= inner_tolerance*(r-1.0)) break;
-                    if (H(r) > 0.0) lo = r; else hi = r;
-                    if (n == 159)
+                    // H(r,z)=e(r,z)-e0-(z+1)/2*(1-1/r)=0, r>=1.
+                    performance::Scope timer(performance::Section::ExactRadiationShock, true);
+                    const double initial_e = e0/energy_scale;
+                    auto H = [&](double r) {
+                        performance::count(performance::Counter::ExactShockEvaluations);
+                        double pg, pr;
+                        const double e = thermo(r, z, pg, pr).first;
+                        const double A = pg+4.0*pr, B = pg/(gamma-1.0)+12.0*pr;
+                        const double e_r = -(3.0*pr/r+(B/A)*(pg/r))/r;
+                        return std::pair<double, double>{
+                            e - initial_e - 0.5*(z+1.0)*((r-1.0)/r),
+                            e_r - 0.5*(z+1.0)/r/r};
+                    };
+                    double lo = 1.0, hi = 2.0;
+                    for (int n = 0; H(hi).first > 0.0; ++n)
+                    {
+                        if (n >= 100 || !std::isfinite(hi*2.0))
+                            throw std::runtime_error("ExactSolver: cannot bracket shock density");
+                        hi *= 2.0;
+                    }
+                    // A gamma-law estimate is only an initial guess. Every
+                    // residual/derivative still uses the full gas+radiation EoS.
+                    const double gamma1 = (sound_speed/velocity_scale)*(sound_speed/velocity_scale);
+                    const double b = (gamma1-1.0)/(gamma1+1.0);
+                    double trial = (1.0+b/z)/(b+1.0/z);
+                    if (!std::isfinite(trial) || trial <= lo || trial >= hi)
+                        trial = lo+0.5*(hi-lo);
+                    bool converged = false;
+                    bool current_is_newton = false;
+                    // Resolve r-1, not r. Keep the original compression-bracket
+                    // tolerance and floating-point endpoint termination.
+                    for (int n = 0; n < 160; ++n)
+                    {
+                        const double midpoint = lo+0.5*(hi-lo);
+                        if (midpoint == lo || midpoint == hi || hi-lo <= inner_tolerance*(midpoint-1.0))
+                        {
+                            converged = true;
+                            break;
+                        }
+                        if (n > 0)
+                            performance::count(current_is_newton ? performance::Counter::ExactShockNewtonSteps
+                                                                 : performance::Counter::ExactShockBisectionSteps);
+                        const auto [value, derivative] = H(trial);
+                        if (value > 0.0) lo = trial; else hi = trial;
+                        const double correction = value/derivative;
+                        if (std::isfinite(correction) && std::abs(correction) <= inner_tolerance*(trial-1.0))
+                        {
+                            // A small Newton correction alone does not certify
+                            // convergence. Verify both nearby bracket signs.
+                            const double radius = 0.25*inner_tolerance*(trial-1.0);
+                            const double near_lo = std::max(lo, trial-radius);
+                            const double near_hi = std::min(hi, trial+radius);
+                            if (H(near_lo).first >= 0.0 && H(near_hi).first <= 0.0)
+                            {
+                                lo = near_lo;
+                                hi = near_hi;
+                            }
+                        }
+                        const double candidate = trial-correction;
+                        if (n%8 != 7 && std::isfinite(candidate) && candidate > lo && candidate < hi)
+                        {
+                            trial = candidate;
+                            current_is_newton = true;
+                        }
+                        else
+                        {
+                            trial = lo+0.5*(hi-lo);
+                            current_is_newton = false;
+                        }
+                    }
+                    if (!converged)
                         throw std::runtime_error("ExactSolver: shock density did not converge");
+                    r = lo+0.5*(hi-lo);
                 }
-                const double r = lo+0.5*(hi-lo);
                 double pg, pr;
-                return {rho0*r, velocity_scale*std::sqrt(thermo(r, z, pg, pr).second)};
+                const std::pair<double, double> state{
+                    rho0*r, velocity_scale*std::sqrt(thermo(r, z, pg, pr).second)};
+                // Publish only after the complete state was evaluated successfully.
+                radiation_state = state;
+                radiation_rarefaction_value = rarefaction_value;
+                radiation_pg = pg;
+                radiation_pr = pr;
+                radiation_pressure = p;
+                return state;
             }
 
             // Velocity jump and pressure derivative only; no sampled-state outputs.
@@ -529,17 +623,13 @@ namespace hydro
                 }
                 if (p < p0)
                 {
-                    // One integral gives both density and velocity jump.
-                    const auto y = integrate(0.0, std::log(p)-std::log(p0), {0.0, 0.0});
-                    const double r = std::exp(y.first), density = rho0*r;
-                    double pg, pr;
-                    const double c = velocity_scale*std::sqrt(thermo(r, z, pg, pr).second);
-                    return {velocity_scale*y.second, 1.0/(density*c)};
+                    // Sampling and f(P) share the same density/velocity integral.
+                    const auto [density, c] = wave_state_at_pressure(p);
+                    return {radiation_rarefaction_value, 1.0/(density*c)};
                 }
                 const double density = wave_state_at_pressure(p).first;
                 const double r = density/rho0, D = (r-1.0)/r;
-                double pg, pr;
-                thermo(r, z, pg, pr);
+                const double pg = radiation_pg, pr = radiation_pr;
                 const double A = pg+4.0*pr, B = pg/(gamma-1.0)+12.0*pr;
                 const double e_p = (B/A)/r;
                 const double e_rho = -(3.0*pr/r+(B/A)*(pg/r))/r;
@@ -936,6 +1026,7 @@ namespace hydro
                 }
                 // The face lies inside the fan. Solve u(P)+sign*c(P)=x/t=0.
                 // Use log pressure so near-vacuum fans do not need linear-P bisection.
+                performance::Scope timer(performance::Section::ExactFanSample, true);
                 auto characteristic = [&](double q) {
                     const double p = wave.p0*std::exp(q);
                     const double c = wave.wave_state_at_pressure(p).second;
@@ -989,6 +1080,7 @@ namespace hydro
                 {
                     const double q = lo+0.5*(hi-lo);
                     if (q == lo || q == hi || hi-lo <= wave.inner_tolerance) break;
+                    performance::count(performance::Counter::ExactFanIterations);
                     if (characteristic(q) > 0.0) hi = q; else lo = q;
                     if (n == 99)
                         throw std::runtime_error("ExactSolver: rarefaction fan sample did not converge");
@@ -1208,6 +1300,7 @@ namespace hydro
             const PressureWave& left, const PressureWave& right, double tolerance,
             int max_iterations, int direction, double pressure_hint)
         {
+            performance::Scope timer(performance::Section::ExactPressure, true);
             RootSolveRecord record;
             const double rho_L = W_L[hd_core::RHO], rho_R = W_R[hd_core::RHO];
             const double pre_L = W_L[hd_core::PRE], pre_R = W_R[hd_core::PRE];
@@ -1223,11 +1316,12 @@ namespace hydro
                 const auto l = left.evaluate(p), r = right.evaluate(p);
                 return std::pair<double, double>{l.first + r.first + v_nR - v_nL, l.second + r.second};
             };
-            // Try nearby positive pressures before the expensive Nuclear
+            // Try nearby positive pressures before the expensive radiation/Nuclear
             // integral to vacuum. Accept only a verified lower bound;
             // strong expansions retain the original vacuum check.
             double low = 0, high = std::max(pre_L, pre_R);
-            if (left.model == Equation_of_State::Nuclear)
+            if (left.model == Equation_of_State::Nuclear
+                || left.model == Equation_of_State::Ionized_Radiative)
             {
                 double candidate = std::min(pre_L, pre_R);
                 for (int attempt = 0; attempt < 8 && candidate > 0.0; ++attempt)
@@ -1331,6 +1425,7 @@ namespace hydro
             const PressureWave& left, const PressureWave& right, double tolerance,
             int max_iterations, int direction)
         {
+            performance::Scope timer(performance::Section::ExactPressure, true);
             RootSolveRecord record;
             const double pre_L = W_L[hd_core::PRE], pre_R = W_R[hd_core::PRE];
             const double v_nL = W_L[hd_core::VEL(direction)], v_nR = W_R[hd_core::VEL(direction)];

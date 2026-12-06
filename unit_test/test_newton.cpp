@@ -11,6 +11,23 @@ double quadratic_derivative(double x) { return 2.0 * x; }
 int main()
 {
     return run_test("generic Newton-Raphson", [] {
+        // Bracketed solve: steep, flat and decreasing functions; lower-endpoint
+        // contract and accuracy must hold independently of residual scale.
+        for (double sign : {-1.0, 1.0})
+        for (double scale : {1e-100, 1.0, 1e100})
+        for (int power : {1, 3, 9})
+        {
+            const double root = 0.123456789;
+            auto f = [=](double x) { return sign * scale * std::pow(x - root, power); };
+            const double x = hdmath::brent(f, -4.0, 2.0, f(-4.0), f(2.0), 1e-10);
+            CHECK(x <= root && root - x <= 1.01e-10);
+        }
+        auto stiff = [](double x) { return std::exp(x) - 1e-200; };
+        const double tiny = hdmath::brent(stiff, -700.0, 0.0, stiff(-700.0), stiff(0.0));
+        CHECK(std::abs(tiny - std::log(1e-200)) <= 1.01e-8);
+        expect_throw<std::invalid_argument>([] {
+            hdmath::brent(quadratic, 2.0, 3.0, quadratic(2.0), quadratic(3.0));
+        });
         using hdmath::newton_raphson;
         CHECK(near(newton_raphson(&quadratic, &quadratic_derivative, 1.0),
                    std::sqrt(2.0)));
@@ -45,6 +62,19 @@ int main()
 
         const double nan = std::numeric_limits<double>::quiet_NaN();
         const double inf = std::numeric_limits<double>::infinity();
+        // Bracketed Newton retains the lower-endpoint guarantee and recovers
+        // from unusable derivatives with Brent, for either residual orientation.
+        for (double sign : {-1.0,1.0})
+        for (double slope_scale : {0.0,1.0,1e-100,1e100})
+        {
+            auto f = [=](double x) {
+                return std::pair<double,double>{sign*(x*x-2.0),sign*2*x*slope_scale};
+            };
+            const double root = hdmath::bracketed_newton(f,0.0,2.0,-2*sign,2*sign,
+                2.0,2*sign,4*sign*slope_scale,1e-10);
+            CHECK(std::abs(root-std::sqrt(2.0)) < 1e-10);
+            CHECK(root <= std::sqrt(2.0)+1e-15);
+        }
         for (const double bad : {nan, inf})
         {
             expect_throw<std::invalid_argument>([&] { newton_raphson(linear, one, bad); });

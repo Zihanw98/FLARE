@@ -112,6 +112,7 @@ requires Cartesian geometry when periodic boundaries are used.
 | `cfl_max` | `double` | `0.5` | No | CFL acceptance ceiling for RK2 and LTS steps; finite, no smaller than the desired CFL, and at most 0.5. The range is checked for every integrator. |
 | `integrator_retry_max` | `int` | `20` | No | Nonnegative retry limit for RK2 and LTS steps that fail acceptance checks. Zero disables retries. Global Euler does not retry; implicit integration has its own attempt policy. |
 | `lts_max_levels` | `int` | `2` | No | Maximum number of local time-step levels for `lts_euler`/`lts_rk2`; integer in [1, 16]. Consecutive levels differ by a factor of two. One level uses a common step. |
+| `lts_saha_frozen_predictor` | `bool` | `false` | No | Optional approximation for `lts_rk2` with Saha equilibrium and an ionized EoS: evaluate predicted stages using advected charge fractions where valid. Accepted states still equilibrate; invalid frozen predictions fall back to equilibrium. This can change the numerical solution. |
 
 @section config_hydro Hydrodynamic methods
 

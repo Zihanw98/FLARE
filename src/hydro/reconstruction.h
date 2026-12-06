@@ -31,9 +31,9 @@ namespace hydro
                             Limiter limiter, double beta);
         ReconstructionCache(const ReconstructionCache&) = delete;
         ReconstructionCache& operator=(const ReconstructionCache&) = delete;
-        /** Rebind a new immutable stage while retaining allocation capacity. */
+        /** Rebind a stage. Set thermodynamics_updated only after refreshing all stencil cells. */
         void reset(const hd_core::MeshBlock& mesh, Reconstructor method,
-                   Limiter limiter, double beta);
+                   Limiter limiter, double beta, bool thermodynamics_updated = false);
         std::pair<hd_core::Primitives, hd_core::Primitives> face(
             int direction, const hd_core::Index& right_index);
     private:
@@ -44,6 +44,7 @@ namespace hydro
         Reconstructor method_;
         Limiter limiter_;
         double beta_;
+        bool thermodynamics_updated_ = false;
         std::vector<hd_core::Primitives> primitives_;
         std::vector<std::uint64_t> primitive_epoch_;
         // Both faces of a cell reuse its hydro and mass-fraction slopes in this direction.

@@ -18,9 +18,16 @@ enum class Section
     Run, Initialization, Evolution, Advance, RHS, Hydro, Faces,
     Reconstruction, Riemann, Divergence, Sources, Gravity, Geometry, Heating,
     Boundary, StateUpdate, MeshCopy, Validation, Output, SnapshotOutput,
-    DiagnosticOutput, Count
+    DiagnosticOutput, EosEquilibrium, EosFixedComposition, Saha, LtsPrediction,
+    ExactPressure, ExactRadiationShock, ExactRadiationRarefaction, ExactFanSample, Count
 };
-enum class Counter { Steps, CellUpdates, RK2Attempts, RK2Rejected, Snapshots, Count };
+enum class Counter { Steps, CellUpdates, RK2Attempts, RK2Rejected, Snapshots,
+    EosSahaSolves, EosTemperatureTrials, SahaSolves, SahaResiduals,
+    FrozenPredictors, FrozenPredictorFallbacks,
+    LtsThermoRefreshes, LtsThermoSkipped,
+    ExactRadiationThermo, ExactTemperatureIterations, ExactShockEvaluations,
+    ExactShockNewtonSteps, ExactShockBisectionSteps, ExactRarefactionRhs,
+    ExactRarefactionAttempts, ExactRarefactionRejected, ExactFanIterations, Count };
 
 // Counts pressure solves (gas/gas faces only), with no per-iteration clocks.
 struct RootStatistics
@@ -45,6 +52,9 @@ inline constexpr auto counter_count = static_cast<std::size_t>(Counter::Count);
 // Changing the mode/resetting is only permitted when no enabled scope is active.
 extern Mode mode;
 extern std::array<std::uint64_t, counter_count> counters;
+// Sum V*sum_k|delta rho_k| for composition closure in committed LTS steps,
+// in code mass units. Excludes disposable predictions and rejected attempts.
+extern long double lts_composition_correction_mass;
 void configure(Mode requested);
 const std::array<Measurement, section_count>& measurements() noexcept;
 const char* name(Section section) noexcept;

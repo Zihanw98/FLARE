@@ -3,7 +3,9 @@
 #include "core/mesh.h"
 #include "config/config.h"
 #include "physcon/constants.h"
+#include "microphysics/eos/eos.h"
 #include "hydro/timestep_CFL.h"
+#include "thin_shell_merge.h"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -36,7 +38,6 @@ void initialize(hd_core::MeshBlock& mesh, const config::SimulationConfig& cfg)
         !cfg.spherical_gravity_enabled || !cfg.spherical_self_gravity_enabled ||
         cfg.spherical_central_mass <= 0 || cfg.constant_heating_enabled || cfg.constant_gravity_enabled)
         throw std::invalid_argument("MESA CCSN requires a loaded spherical profile and central/self gravity");
-    const auto original_faces = mesh.face; // Assert the initializer leaves the imported grid intact.
     const auto& units = physcon::units;
     const double atmosphere_pressure_cgs = atmosphere_density_cgs * physcon::k_B_
         * atmosphere_temperature / (atmosphere_mu * physcon::m_u_);
@@ -74,6 +75,10 @@ void initialize(hd_core::MeshBlock& mesh, const config::SimulationConfig& cfg)
         throw std::runtime_error("This example expects a retained MESA envelope and exterior padding");
 
     std::filesystem::create_directories(cfg.output_directory);
+    if constexpr (HD_CCSN_MERGE_THIN_SHELLS)
+        native_cells -= ccsn::merge_thin_shells(mesh,
+            (std::filesystem::path(cfg.output_directory)/"shell_merge.json").string());
+    const auto original_faces = mesh.face; // The bomb must leave this prepared grid intact.
     std::ofstream profile(std::filesystem::path(cfg.output_directory) / "initial_envelope.csv");
     profile << std::setprecision(17)
             << "r_left,r_right,volume,rho,vx,p,gamma,energy_density_before,is_atmosphere\n";
@@ -96,7 +101,7 @@ void initialize(hd_core::MeshBlock& mesh, const config::SimulationConfig& cfg)
     if (!profile) throw std::runtime_error("Cannot write MESA initial envelope");
 
     // Same thermal bomb as CCSN_Simple: add 1.6e51 erg to the first active shell.
-    // No mesh rebuild, no Lane-Emden model, and no change to imported density/momentum.
+    // The optional conservative remap above preserves this first shell exactly.
     const auto first = mesh.flat_index({0}, true);
     mesh.cells[first].U[hd_core::ENERGY] +=
         injection_energy_erg / units.unit_energy / mesh.volume_cell[first];
@@ -147,10 +152,17 @@ void outer_boundary(hd_core::MeshBlock& mesh, double, int direction,
     if (direction != 0 || side != boundary::BoundarySide::Upper)
         throw std::invalid_argument("Only the outer radial boundary uses userbc");
     const int end = mesh.nghost[0] + mesh.nactive[0];
-    auto state = mesh.at({end - 1}).Get_Primitives();
-    state[hd_core::VEL(0)] = std::max(0.0, state[hd_core::VEL(0)]);
+    // A predicted donor may have stale caches: recover equilibrium once, then
+    // copy it to every ghost. Clamping inflow changes kinetic energy only.
+    auto state = mesh.at({end - 1});
+    hd_microphysics::refresh_thermodynamics(state);
+    const double internal = state.U.internal_energy();
+    state.U[hd_core::MOMDEN(0)] = std::max(0.0, state.U[hd_core::MOMDEN(0)]);
+    state.U[hd_core::INTERNAL_ENERGY] = internal;
+    state.U[hd_core::ENERGY] = internal + state.U.kinetic_energy();
+    state.dual_energy_correction = 0.0;
     for (int i = end; i < mesh.ntotal(0); ++i)
-        mesh.at({i}) = hd_core::Cell(state, mesh.at({end - 1}).gamma);
+        mesh.at({i}) = state;
 }
 }
 

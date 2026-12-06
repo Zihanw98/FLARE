@@ -65,6 +65,11 @@ namespace hd_source
             [params](const MeshBlock& initial, const MeshBlock&, const auto& stages, const auto&,
                      const auto& weights, const FaceMass& mass, double dt, const auto&, auto& delta) {
                 constant_gravity_work(params, initial, stages, weights, mass, dt, delta);
+            },
+            [params](const MeshBlock& mesh, double time, const config::SimulationConfig& cfg,
+                     std::vector<Conserved>& rhs, double& limit, const auto&) {
+                // Gravity needs globally predicted U, but no thermodynamic caches.
+                constant_gravity(mesh, time, cfg, params, rhs, limit);
             }};
     }
 
@@ -180,15 +185,22 @@ namespace hd_source
             [params](const MeshBlock& initial, const MeshBlock& candidate, const auto& stages, const auto&,
                      const auto& weights, const FaceMass& mass, double dt, const auto&, auto& delta) {
                 spherical_gravity_work(params, initial, candidate, stages, weights, mass, dt, delta);
+            },
+            [params](const MeshBlock& mesh, double time, const config::SimulationConfig& cfg,
+                     std::vector<Conserved>& rhs, double& limit, const auto& cells) {
+                spherical_self_gravity(mesh, time, cfg, params, rhs, limit, &cells);
             }};
     }
     void spherical_self_gravity(
         const MeshBlock& mesh, double /*time*/, const config::SimulationConfig& /*cfg*/,
-        const SphericalGravityParams& params, std::vector<Conserved>& rhs, double& /*dt_limit*/)
+        const SphericalGravityParams& params, std::vector<Conserved>& rhs, double& /*dt_limit*/,
+        const std::vector<std::size_t>* selected_cells)
     {
         performance::Scope timer(performance::Section::Gravity);
         const auto shell_g = shell_accelerations(mesh, params);
-        for (const auto flat : mesh.active_to_storage)
+        // Enclosed mass still uses all predicted densities; only the force
+        // writes are restricted to cells consuming the current LTS stage.
+        for (const auto flat : selected_cells ? *selected_cells : mesh.active_to_storage)
         {
             const int ir = mesh.coordinates_active(flat)[0];
             const double g = shell_g[ir];

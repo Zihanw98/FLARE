@@ -16,6 +16,8 @@
 #include "hydro/godunov.h"
 #include "hydro/wave_timestep.h"
 #include "microphysics/eos/eos.h"
+#include "microphysics/composition/species.h"
+#include "physcon/constants.h"
 #include "utils.h"
 #include "utils/performance.h"
 #include <algorithm>
@@ -24,6 +26,9 @@
 #include <stdexcept>
 #include <array>
 #include <vector>
+#include <iomanip>
+#include <sstream>
+#include <string>
 
 namespace hd_time
 {
@@ -31,6 +36,60 @@ namespace
 {
 using hd_core::Conserved;
 constexpr double inf = std::numeric_limits<double>::infinity();
+
+// Only repair roundoff in complete Saha mixtures. Keep rho, momentum and both
+// energies fixed; a missing species/source contribution must still be rejected.
+// Returns sum_k |delta rho_k|; callers count only committed, volume-weighted work.
+long double close_composition(Conserved& state, double base_rho, int substeps)
+{
+    if constexpr (hd_core::NCOMP == 0) return 0.0;
+    if (!hd_microphysics::saha_enabled ||
+        (hd_microphysics::eos_type != hd_microphysics::Equation_of_State::Ionized &&
+         hd_microphysics::eos_type != hd_microphysics::Equation_of_State::Ionized_Radiative)) return 0.0;
+    const long double rho = state[hd_core::RHO];
+    long double sum = 0.0;
+    int largest = 0;
+    for (int k = 0; k < hd_core::NCOMP; ++k)
+    {
+        const double value = state[hd_core::COMP(k)];
+        if (!std::isfinite(value) || value < 0.0)
+            throw std::invalid_argument("composition closure: invalid partial density at component " + std::to_string(k));
+        sum += value;
+        if (value > state[hd_core::COMP(largest)]) largest = k;
+    }
+    if (sum == rho) return 0.0; // Includes an empty vacuum.
+    if (!(rho > 0.0) || !std::isfinite(rho) || !(sum > 0.0))
+        throw std::invalid_argument("composition closure: invalid total density");
+    // Include the longest possible face-register accumulation for this level.
+    // The relative cap also protects nearly evacuated cells from large repairs.
+    const long double budget = std::min(1e-10L * rho,
+        64.0L * std::numeric_limits<double>::epsilon()
+        * (hd_core::NCOMP + 2 * hd_core::NDIM * substeps)
+        * std::max(rho, static_cast<long double>(base_rho)));
+    if (std::abs(sum-rho) > budget)
+    {
+        std::ostringstream error;
+        error << std::setprecision(17) << "composition closure exceeds roundoff budget: error="
+              << (sum-rho)/rho << ", allowed=" << budget/rho;
+        throw std::invalid_argument(error.str());
+    }
+    const long double factor = rho/sum;
+    long double others = 0.0, correction = 0.0;
+    for (int k = 0; k < hd_core::NCOMP; ++k)
+    {
+        if (k == largest) continue;
+        auto& value = state[hd_core::COMP(k)];
+        const double updated = static_cast<double>(value * factor);
+        correction += std::abs(static_cast<long double>(updated)-value);
+        value = updated;
+        others += value;
+    }
+    auto& value = state[hd_core::COMP(largest)];
+    const double updated = static_cast<double>(rho-others);
+    correction += std::abs(static_cast<long double>(updated)-value);
+    value = updated;
+    return correction;
+}
 
 // 与 H > allowance/abs(rate) 相同。远离阈值时先用乘法快速接受，
 // 接近阈值或出现极端浮点数时回到原除法，保留原来的舍入判定。
@@ -102,11 +161,19 @@ ValidatedOptions validate_lts_rk2_inputs(
 }
 
 hd_core::MeshBlock make_start_stage(
-    const hd_core::MeshBlock& mesh, double time, const hd_user::UserHooks& hooks)
+    const hd_core::MeshBlock& mesh, double time, const hd_user::UserHooks& hooks,
+    bool active_thermodynamics_updated)
 {
     auto start = mesh;
     boundary::FillBoundary(start, time, hooks);
-    hd_microphysics::refresh_thermodynamics(start);
+    // Filling boundaries changes ghosts only. External callers with potentially
+    // stale active caches retain the full refresh through the default argument.
+    if (!active_thermodynamics_updated)
+        hd_microphysics::refresh_thermodynamics(start);
+    else
+        for (std::size_t flat = 0; flat < start.cells.size(); ++flat)
+            if (!start.is_active(flat))
+                hd_microphysics::refresh_thermodynamics(start.cells[flat]);
     return start;
 }
 
@@ -118,7 +185,8 @@ public:
         const hydro::RiemannSolver& solver, const hd_source::SourceList& sources,
         const config::SimulationConfig& cfg, const hd_user::UserHooks& hooks,
         double cfl, hydro::StarPressureCache* star_pressure_cache,
-        hydro::Reconstructor method, hydro::Limiter limiter);
+        hydro::Reconstructor method, hydro::Limiter limiter,
+        bool active_thermodynamics_updated);
 
     double run();
 
@@ -126,7 +194,10 @@ private:
     // ---------- 网格拓扑与状态有效性 ----------
     int left_cell(int face) const;
     int right_cell(int face) const;
-    static bool is_physical(const Conserved& state);
+    bool is_physical(const Conserved& state, const char* stage, int cell);
+    bool reject(const char* stage, const char* reason,
+                std::size_t flat = hd_core::MeshBlock::invalid_active_index,
+                const Conserved* state = nullptr);
 
     // ---------- 面重构与 Riemann 求解 ----------
     void solve_faces(const hd_core::MeshBlock& stage, const std::vector<int>& faces,
@@ -212,6 +283,10 @@ double evaluate_sources(
     std::vector<std::array<double, hd_core::NDIM>> source_momentum_allowance_;
     std::vector<double> source_internal_allowance_;
     bool source_cache_ready_ = false;
+    // Per-stage selection; never carried across an accepted macro step or retry.
+    bool local_thermodynamics_ = false;
+    std::vector<unsigned char> thermo_needed_;
+    std::vector<std::size_t> source_cells_;
 
     // 局部步预测器、跨层面通量寄存器和层级索引。
     std::vector<Conserved> base_;
@@ -230,6 +305,8 @@ double evaluate_sources(
     std::vector<std::vector<Conserved>> source_integral_;
     int deepest_ = 0;
     double macro_step_ = 0.0;
+    std::string last_failure_;
+    long double composition_correction_mass_ = 0.0;
 
     hydro::ReconstructionCache reconstruction_;
     bool has_stage_source_ = false;
@@ -248,7 +325,8 @@ LTSRK2Step::LTSRK2Step(
     const hydro::RiemannSolver& solver, const hd_source::SourceList& sources,
     const config::SimulationConfig& cfg, const hd_user::UserHooks& hooks,
     double cfl, hydro::StarPressureCache* star_pressure_cache,
-    hydro::Reconstructor method, hydro::Limiter limiter)
+    hydro::Reconstructor method, hydro::Limiter limiter,
+    bool active_thermodynamics_updated)
     : mesh_(mesh), solver_(solver), sources_(sources), cfg_(cfg), hooks_(hooks),
       star_pressure_cache_(star_pressure_cache), time_(time), dt_limit_(dt_limit), cfl_(cfl),
       method_(method), limiter_(limiter),
@@ -256,7 +334,8 @@ LTSRK2Step::LTSRK2Step(
       independent_face_count_(static_cast<int>(mesh.face_info.size())),
       max_depth_(cfg.lts_max_levels - 1),
       level_buffer_(method_ == hydro::Reconstructor::PCM ? 1 : 2),
-      start_(make_start_stage(mesh, time, hooks)), state_(mesh), view_(mesh),
+      start_(make_start_stage(mesh, time, hooks, active_thermodynamics_updated)),
+      state_(mesh), view_(mesh),
       flux_(independent_face_count_),
       first_flux_(independent_face_count_),
       transport_rate_(independent_face_count_),
@@ -276,6 +355,15 @@ LTSRK2Step::LTSRK2Step(
 {
     has_stage_source_ = std::any_of(sources_.begin(), sources_.end(),
         [](const hd_source::SourceTerm& source) { return static_cast<bool>(source.stage_update); });
+    local_thermodynamics_ = hd_microphysics::saha_enabled &&
+        (hd_microphysics::eos_type == hd_microphysics::Equation_of_State::Ionized ||
+         hd_microphysics::eos_type == hd_microphysics::Equation_of_State::Ionized_Radiative) &&
+        std::all_of(sources_.begin(), sources_.end(), [](const auto& source) {
+            return source.kind == hd_source::SourceKind::Transport
+                ? !source.stage_update : static_cast<bool>(source.func_selected);
+        });
+    thermo_needed_.resize(mesh.cells.size());
+    source_cells_.reserve(mesh.active_count);
     if (star_pressure_cache_) hints_ = *star_pressure_cache_;
     for (int d = 0; d < hd_core::NDIM; ++d)
     {
@@ -338,11 +426,41 @@ int LTSRK2Step::right_cell(int face) const
         : static_cast<int>(cell);
 }
 
-bool LTSRK2Step::is_physical(const Conserved& state)
+bool LTSRK2Step::reject(const char* stage, const char* reason,
+                        std::size_t flat, const Conserved* state)
+{
+    std::ostringstream message;
+    message << std::setprecision(17) << stage << ": " << reason
+            << "; time=" << time_ << ", macro_dt=" << macro_step_ << " (code units)";
+    if (flat != hd_core::MeshBlock::invalid_active_index)
+    {
+        message << ", storage_cell=" << flat;
+        const auto active = mesh_.storage_to_active[flat];
+        if (active != hd_core::MeshBlock::invalid_active_index)
+            message << ", active_cell=" << active << ", level=" << level_[active];
+        else message << " (ghost)";
+    }
+    if (state)
+    {
+        const double rho = (*state)[hd_core::RHO];
+        message << ", rho=" << rho;
+        if (hd_core::NCOMP > 0 && rho > 0.0)
+        {
+            long double sum = 0.0;
+            for (int k = 0; k < hd_core::NCOMP; ++k) sum += (*state)[hd_core::COMP(k)];
+            message << ", sum_X_minus_one=" << (sum-rho)/rho;
+        }
+    }
+    last_failure_ = message.str();
+    return false;
+}
+
+bool LTSRK2Step::is_physical(const Conserved& state, const char* stage, int cell)
 {
     // Generic conserved-state checks only; EoS admissibility is separate.
     try { state.validate(); }
-    catch (const std::invalid_argument&) { return false; }
+    catch (const std::invalid_argument& error)
+    { return reject(stage, error.what(), storage_index(cell), &state); }
     return true;
 }
 
@@ -350,7 +468,10 @@ void LTSRK2Step::solve_faces(
     const hd_core::MeshBlock& stage, const std::vector<int>& faces, double stage_time)
 {
     // 将指定面重构到同一阶段时刻，再求数值通量和 CFL 波速。
-    reconstruction_.reset(stage, method_, limiter_, cfg_.limiter_beta);
+    const bool equilibrium = hd_microphysics::saha_enabled &&
+        (hd_microphysics::eos_type == hd_microphysics::Equation_of_State::Ionized ||
+         hd_microphysics::eos_type == hd_microphysics::Equation_of_State::Ionized_Radiative);
+    reconstruction_.reset(stage, method_, limiter_, cfg_.limiter_beta, equilibrium);
     for (int face : faces)
     {
         const auto& info = mesh_.face_info[face];
@@ -424,9 +545,9 @@ void LTSRK2Step::scan_source_changes(
     const hd_core::MeshBlock& stage, const std::vector<Conserved>& rates, Bound bound)
 {
     // 第一个源项填充尺度缓存；同阶段的后续源项及合计直接复用。
-    for (int cell_index = 0; cell_index < n_; ++cell_index)
+    for (const auto flat : source_cells_)
     {
-        const auto flat = storage_index(cell_index);
+        const auto cell_index = stage.storage_to_active[flat];
         const auto& rate = rates[flat];
         for (double value : rate.data)
             if (!std::isfinite(value)) throw std::runtime_error("Non-finite LTS RK2 source");
@@ -499,12 +620,18 @@ double LTSRK2Step::evaluate_sources(
     performance::Scope timer(performance::Section::Sources);
     // A stage view reuses its MeshBlock object while replacing the states.
     source_cache_ready_ = false;
-    std::fill(source_.begin(), source_.end(), Conserved{});
     double limit = inf;
 
     const auto uses_stage_energy = [&](int cell) {
         return depth < 0 || (endpoint ? level_[cell] == depth : level_[cell] >= depth);
     };
+    source_cells_.clear();
+    for (int cell = 0; cell < n_; ++cell)
+        if (!local_thermodynamics_ || uses_stage_energy(cell))
+            source_cells_.push_back(storage_index(cell));
+    // Only these cells consume this stage's source rates. Callback scratch is
+    // still fully zeroed below, preserving the existing callback contract.
+    for (const auto flat : source_cells_) source_[flat] = Conserved{};
 
     // constant_gravity_work() and spherical_gravity_work() are linear in face mass
     // at fixed density. A reference interval converts their output into a rate;
@@ -554,7 +681,10 @@ double LTSRK2Step::evaluate_sources(
         if (!term.func) throw std::invalid_argument("Missing LTS RK2 source function");
         std::fill(source_contribution_.begin(), source_contribution_.end(), Conserved{});
         double callback_limit = inf;
-        term.func(stage, stage_time, cfg_, source_contribution_, callback_limit);
+        if (local_thermodynamics_ && depth >= 0)
+            term.func_selected(stage, stage_time, cfg_, source_contribution_, callback_limit, source_cells_);
+        else
+            term.func(stage, stage_time, cfg_, source_contribution_, callback_limit);
         hd_source::complete_internal_source(stage, term, source_contribution_);
         if (source_contribution_.size() != source_.size())
             throw std::logic_error("Source resized LTS RK2 storage");
@@ -590,11 +720,9 @@ double LTSRK2Step::evaluate_sources(
         // Check and record the rates that are actually added, after replacement.
         limit = std::min({limit, callback_limit,
                           source_change_limit(stage, source_contribution_, trial_H)});
-        if (term.stage_update)
-            source_by_term_[s] = source_contribution_;
-        for (int cell = 0; cell < n_; ++cell)
+        for (const auto flat : source_cells_)
         {
-            const auto flat = storage_index(cell);
+            if (term.stage_update) source_by_term_[s][flat] = source_contribution_[flat];
             source_[flat] += source_contribution_[flat];
         }
     }
@@ -676,6 +804,8 @@ void LTSRK2Step::assign_faces_to_levels()
 
 void LTSRK2Step::reset_attempt()
 {
+    composition_correction_mass_ = 0.0;
+    last_failure_.clear();
     assign_time_levels();
     assign_faces_to_levels();
     state_.cells = start_.cells;
@@ -734,7 +864,7 @@ bool LTSRK2Step::check_wave_speeds(const std::vector<int>& faces)
             hydro::max_inverse_dt = std::max(hydro::max_inverse_dt, rate);
             const double cell_step = std::ldexp(macro_step_, -level_[cell]);
             if (!std::isfinite(rate) || cell_step * rate > cfg_.cfl_max)
-                return false;
+                return reject("wave speeds", "CFL limit exceeded", storage_index(cell));
         }
     }
     return true;
@@ -742,8 +872,35 @@ bool LTSRK2Step::check_wave_speeds(const std::vector<int>& faces)
 
 bool LTSRK2Step::build_stage_view(int depth, double fraction, bool endpoint)
 {
+    performance::Scope timer(performance::Section::LtsPrediction, true);
+    const bool equilibrium = hd_microphysics::saha_enabled &&
+        (hd_microphysics::eos_type == hd_microphysics::Equation_of_State::Ionized ||
+         hd_microphysics::eos_type == hd_microphysics::Equation_of_State::Ionized_Radiative);
+    if (local_thermodynamics_)
+    {
+        std::fill(thermo_needed_.begin(), thermo_needed_.end(), 0);
+        // Start rates are also reused by descendants at the same time. Endpoint
+        // source rates/pressure work are consumed only by this level's cells.
+        for (int cell = 0; cell < n_; ++cell)
+            if (endpoint ? level_[cell] == depth : level_[cell] >= depth)
+                thermo_needed_[storage_index(cell)] = 1;
+
+        const auto& faces = endpoint ? faces_owned_by_level_[depth] : faces_needed_by_level_[depth];
+        for (int face : faces)
+        {
+            const auto& info = mesh_.face_info[face];
+            // PCM: left/right; PLM: the extra neighbor on each side as well.
+            for (int offset = -level_buffer_; offset < level_buffer_; ++offset)
+            {
+                auto index = info.storage_coordinates;
+                index[info.direction] += offset;
+                thermo_needed_[mesh_.flat_index(index)] = 1;
+            }
+        }
+    }
     // 把慢层线性预测到目标时刻；细层使用已经推进到该时刻的 state_。
-    view_.cells = state_.cells;
+    performance::measure(performance::Section::MeshCopy,
+        [&] { view_.cells = state_.cells; }, true);
     for (int cell_index = 0; cell_index < n_; ++cell_index)
     {
         const bool needs_prediction =
@@ -754,15 +911,65 @@ bool LTSRK2Step::build_stage_view(int depth, double fraction, bool endpoint)
         auto& cell = view_.cells[flat];
         const double elapsed = (fraction - local_step_start_[cell_index]) * macro_step_;
         cell.U = base_[cell_index] + slope_[cell_index] * elapsed;
-        if (!is_physical(cell.U)) return false;
+        if (!is_physical(cell.U, "prediction", cell_index)) return false;
     }
     boundary::FillBoundary(view_, time_ + fraction * macro_step_, hooks_);
+    std::size_t flat = 0;
     try
     {
-        hd_microphysics::refresh_thermodynamics(view_);
+        for (; flat < view_.cells.size(); ++flat)
+        {
+            const auto active = view_.storage_to_active[flat];
+            // Copied accepted cells already have consistent thermodynamic caches.
+            // Predicted cells and boundary ghosts are the only changed states.
+            if (equilibrium && active != hd_core::MeshBlock::invalid_active_index && !(level_[active] < depth ||
+                (endpoint && level_[active] == depth))) continue;
+            if (local_thermodynamics_ && !thermo_needed_[flat])
+            {
+                performance::count(performance::Counter::LtsThermoSkipped);
+                continue;
+            }
+            performance::count(performance::Counter::LtsThermoRefreshes);
+            auto& cell = view_.cells[flat];
+            // Only states actually consumed by thermodynamics need closure;
+            // untouched copies and gravity's density-only predictions stay cheap.
+            close_composition(cell.U, active == hd_core::MeshBlock::invalid_active_index
+                ? cell.U[hd_core::RHO] : base_[active][hd_core::RHO], 1);
+            if (cfg_.lts_saha_frozen_predictor && equilibrium &&
+                cell.U[hd_core::RHO] > 0.0)
+            {
+                auto frozen = cell;
+                double pressure = 0.0;
+                try
+                {
+                    hd_microphysics::evaluate_eos(frozen, hd_microphysics::EoSInput::RhoE,
+                        hd_microphysics::eos_type, pressure, false);
+                    double thermal = frozen.U.internal_energy();
+                    for (int k = 0; k < hd_core::NCOMP; ++k)
+                    {
+                        const auto& species = hd_microphysics::species_table.species_active[k];
+                        thermal -= frozen.U[hd_core::COMP(k)] / (species.A * physcon::m_u)
+                            * species.energy_eV * physcon::eV;
+                    }
+                    if (hd_microphysics::eos_type == hd_microphysics::Equation_of_State::Ionized_Radiative)
+                        thermal -= physcon::a_Rad * std::pow(frozen.temperature, 4);
+                    if (!std::isfinite(thermal) || thermal < 0.0)
+                        throw std::runtime_error("Frozen Saha predictor has negative thermal energy");
+                    cell = frozen;
+                    performance::count(performance::Counter::FrozenPredictors);
+                    continue;
+                }
+                catch (const std::invalid_argument&) {}
+                catch (const std::runtime_error&) {}
+                performance::count(performance::Counter::FrozenPredictorFallbacks);
+            }
+            hd_microphysics::refresh_thermodynamics(cell);
+        }
     }
-    catch (const std::invalid_argument&) { return false; }
-    catch (const std::runtime_error&) { return false; }
+    catch (const std::invalid_argument& error)
+    { return reject("stage thermodynamics", error.what(), flat, &view_.cells[flat].U); }
+    catch (const std::runtime_error& error)
+    { return reject("stage thermodynamics", error.what(), flat, &view_.cells[flat].U); }
     return true;
 }
 
@@ -780,7 +987,8 @@ bool LTSRK2Step::advance_level(int depth, double fraction, bool reuse_start_stag
         if (!build_stage_view(depth, fraction, false)) return false;    //anticipate view_, now it contains cell states at the startpoint(fraction) --- only lower levels need anticipation
         solve_faces(view_, faces_needed_by_level_[depth], time_ + fraction * macro_step_); // Hydro + transport flux at the common start time.
         if (macro_step_ > evaluate_sources(
-                view_, time_ + fraction * macro_step_, macro_step_, depth, false)) return false;
+                view_, time_ + fraction * macro_step_, macro_step_, depth, false))
+            return reject("start sources", "source timestep limit exceeded");
     }
     if (!check_wave_speeds(faces_needed_by_level_[depth])) return false;
 
@@ -839,7 +1047,8 @@ bool LTSRK2Step::advance_level(int depth, double fraction, bool reuse_start_stag
         slope_[cell_index][hd_core::INTERNAL_ENERGY] +=
             pressure_work_start_[cell_index];
 
-        if (!is_physical(base_[cell_index] + local_step * slope_[cell_index])) return false;
+        if (!is_physical(base_[cell_index] + local_step * slope_[cell_index],
+                         "Euler predictor", cell_index)) return false;
     }
 
     if (depth < deepest_)
@@ -854,10 +1063,14 @@ bool LTSRK2Step::advance_level(int depth, double fraction, bool reuse_start_stag
 
     if (!build_stage_view(depth, end_fraction, true)) return false; //anticipate view_, now it contains cell states at the endpoint --- both lower level cells and current level cells need anticipation
     solve_faces(view_, faces_owned_by_level_[depth], time_ + end_fraction * macro_step_); // Hydro + transport endpoint flux; reused by following steps starting here.
-    if (!check_wave_speeds(faces_owned_by_level_[depth]) ||
-        macro_step_ > evaluate_sources(
-            view_, time_ + end_fraction * macro_step_, macro_step_,depth,true)) return false;
+    if (!check_wave_speeds(faces_owned_by_level_[depth])) return false;
+    if (macro_step_ > evaluate_sources(
+            view_, time_ + end_fraction * macro_step_, macro_step_,depth,true))
+        return reject("endpoint sources", "source timestep limit exceeded");
 
+    // This scope starts after recursive substeps and endpoint flux/source work.
+    // Its self time excludes the accepted cells' nested EoS/Saha refreshes.
+    performance::Scope update_timer(performance::Section::StateUpdate, true);
     for (int face : faces_owned_by_level_[depth])
     {
         // 每个面每个局部步只产生一个梯形积分，左右单元共享同一份积分。
@@ -928,15 +1141,19 @@ bool LTSRK2Step::advance_level(int depth, double fraction, bool reuse_start_stag
             0.5 * local_step * (pressure_work_start_[cell_index] + pressure_work_end);
         
         
-        if (!is_physical(cell.U)) return false;
+        if (!is_physical(cell.U, "local update", cell_index)) return false;
         if (!has_stage_source_ || cell.U.total_energy_reliable())
             cell.synchronize_dual_energy();
         try
         {
+            composition_correction_mass_ += volume * close_composition(cell.U,
+                base_[cell_index][hd_core::RHO], 1 << (deepest_-depth));
             hd_microphysics::refresh_thermodynamics(cell);
         }
-        catch (const std::invalid_argument&) { return false; }
-        catch (const std::runtime_error&) { return false; }
+        catch (const std::invalid_argument& error)
+        { return reject("local update thermodynamics", error.what(), flat, &cell.U); }
+        catch (const std::runtime_error& error)
+        { return reject("local update thermodynamics", error.what(), flat, &cell.U); }
 
         for (std::size_t s = 0; s < sources_.size(); ++s)
         {
@@ -998,7 +1215,7 @@ double LTSRK2Step::run()
         performance::count(performance::Counter::RK2Attempts);
         if (!(macro_step_ > 0.0) || !std::isfinite(time_ + macro_step_) ||
             time_ + macro_step_ <= time_)
-            throw std::runtime_error("LTS RK2 macro step cannot advance time");
+            throw std::runtime_error("LTS RK2 macro step cannot advance time; last failure: " + last_failure_);
 
         reset_attempt();
         if (!advance_level(0, 0.0, true))
@@ -1010,6 +1227,7 @@ double LTSRK2Step::run()
         ///Decrease the face-mass-flux stage work that is added to the energy, and add the work of the entire step which is calculated by the total face mass flux. 
         if (has_stage_source_)
         {
+            std::size_t failed_flat = hd_core::MeshBlock::invalid_active_index;
             try
                 {
             std::vector<Conserved> stage_work(state_.cells.size());
@@ -1022,6 +1240,7 @@ double LTSRK2Step::run()
 
                 std::fill(stage_work.begin(), stage_work.end(), Conserved{});
 
+                failed_flat = hd_core::MeshBlock::invalid_active_index;
                 term.stage_update(
                     start_, state_,
                     {}, {}, {},
@@ -1035,6 +1254,7 @@ double LTSRK2Step::run()
 
                 for (const auto flat : state_.active_to_storage)
                 {
+                    failed_flat = flat;
                     for (int v = 0; v < hd_core::NVAR; ++v)
                     {
                         if (!std::isfinite(stage_work[flat][v]))
@@ -1056,16 +1276,23 @@ double LTSRK2Step::run()
                     state_.synchronize_dual_energy();
 
                     for (const auto flat : state_.active_to_storage)
+                    {
+                        failed_flat = flat;
                         hd_microphysics::refresh_thermodynamics(
                             state_.cells[flat]);
+                    }
                 }
-                catch (const std::invalid_argument&)
+                catch (const std::invalid_argument& error)
                 {
+                    reject("final stage work", error.what(), failed_flat,
+                        failed_flat == hd_core::MeshBlock::invalid_active_index ? nullptr : &state_.cells[failed_flat].U);
                     performance::count(performance::Counter::RK2Rejected);
                     continue;
                 }
-                catch (const std::runtime_error&)
+                catch (const std::runtime_error& error)
                 {
+                    reject("final stage work", error.what(), failed_flat,
+                        failed_flat == hd_core::MeshBlock::invalid_active_index ? nullptr : &state_.cells[failed_flat].U);
                     performance::count(performance::Counter::RK2Rejected);
                     continue;
                 }
@@ -1074,9 +1301,10 @@ double LTSRK2Step::run()
         boundary::FillBoundary(state_, time_ + macro_step_, hooks_);
         mesh_.cells.swap(state_.cells);
         if (star_pressure_cache_) star_pressure_cache_->swap(hints_);
+        if (performance::enabled()) performance::lts_composition_correction_mass += composition_correction_mass_;
         return macro_step_;
     }
-    throw std::runtime_error("LTS RK2 retry limit exceeded");
+    throw std::runtime_error("LTS RK2 retry limit exceeded; last failure: " + last_failure_);
 }
 }
 
@@ -1085,13 +1313,14 @@ double advance_lts_rk2(
     hydro::SpatialScheme spatial_scheme, const hydro::RiemannSolver& solver,
     const hd_source::SourceList& sources, const config::SimulationConfig& cfg,
     const hd_user::UserHooks& hooks, double cfl,
-    hydro::StarPressureCache* star_pressure_cache)
+    hydro::StarPressureCache* star_pressure_cache, bool active_thermodynamics_updated)
 {
     const auto options = validate_lts_rk2_inputs(
         mesh, time, dt_limit, spatial_scheme, cfg, cfl);
 
     LTSRK2Step step(mesh, time, dt_limit, solver, sources, cfg, hooks, cfl,
-                    star_pressure_cache, options.method, options.limiter);
+                    star_pressure_cache, options.method, options.limiter,
+                    active_thermodynamics_updated);
     return step.run();
 }
 }

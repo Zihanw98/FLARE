@@ -328,7 +328,8 @@ void gravity_selection()
         cfg.gravity_type = 0;
         CHECK(!hd_source::make_sources(cfg, mesh, {})[0].stage_update);
         cfg.gravity_type = 1;
-        if (std::string(method) == "rk2" || std::string(method) == "lts_euler")
+        if (std::string(method) == "rk2" || std::string(method) == "lts_euler" ||
+            std::string(method) == "lts_rk2")
             CHECK(hd_source::make_sources(cfg, mesh, {})[0].stage_update);
         else
             expect_throw<std::invalid_argument>([&] { hd_source::make_sources(cfg, mesh, {}); });

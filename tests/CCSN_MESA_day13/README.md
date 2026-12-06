@@ -176,3 +176,200 @@ atmosphere. Fractions are relative to all hydrogen, including H-; temporal
 means use hydrogen-mass weights. The diagnostic also checks nonnegative
 thermal energy `u - u_ion - a T^4` and EoS energy closure. The legacy `check.py`
 contains ideal-gas energy references and should not be used for this EoS.
+
+### Isolated 10000-second Saha run (2026-12-05)
+
+`saha_10000s_20261205T125515Z/` contains the dedicated executable, input copies,
+configuration and provenance manifest. It starts from the original MESA state;
+the framework has no checkpoint reader. The physical target of 10000 seconds
+corresponds to `t_end=6.278021692280701` in code units. The native mesh, Saha,
+two LTS levels and CFL=0.2 are retained; snapshots are requested every 100 steps.
+Initially each synchronization advances only about 1.1e-5 physical seconds,
+so this target is not practical if that step size persists.
+
+The supervisor in `unit_test/supervise_ccsn_saha.py` writes `progress.json`
+every ten seconds and validates each completed snapshot. `run.log` contains
+startup, snapshot and sampled step diagnostics; `speed_history.jsonl` records
+measured speed. A five-minute thread monitor checks progress, errors, thermal
+energy and outer-envelope hydrogen/temperature changes. Normal progress stays
+quiet; meaningful changes, failures and completion trigger a notification.
+Completion requires the final validated snapshot at 10000 seconds and exit 0.
+
+Three older Saha test processes were stopped before this run. Two had shared
+`output_saha_lts_rk2/`, so that preserved directory must not be used as the new
+run's history. The separate `_smoke/` directory records a successful one-step
+test of the supervisor with the same native MESA/Saha setup.
+
+### Merged-grid Saha replacement (2026-12-05)
+
+At the user's request, the native-grid run above was stopped at step 17 and
+0.0001879109 physical seconds. Its outputs are preserved. The replacement is
+`saha_merged_L8_cfl04_10000s_20261205T131312Z/`: target 10000 physical seconds,
+LTS RK2 with eight levels, CFL=0.4, and the same Ionized_Radiative/Saha physics,
+species, thermal bomb, gravity, inner cut and atmosphere prescription.
+
+The old merged input contained no isotope columns. The new input uses the
+same groups as `profile013_radius_fixed_merged/merged_profile.dat`, with the
+existing CFL=1 diagnostic merging threshold of 0.01 seconds. The envelope
+has 2573 merged stellar cells plus 100 atmosphere cells. Density and pressure
+are volume averages; velocity and all isotope fractions use mass weights.
+No abundance normalization is applied. The input provenance records mass,
+radial momentum and individual isotope conservation. This is a fresh initial
+condition; RhoP computes its Saha state and energy, not a checkpoint remap.
+
+Generate a fresh input from the full original profile (repository root):
+
+```bash
+python3 unit_test/prepare_ccsn_saha_merged.py \
+  tests/CCSN_MESA_day13/saha_10000s_20261205T125515Z/inputs/profile013_radius_fixed.data \
+  tests/CCSN_MESA_day13/composition_saha.txt /absolute/path/to/new_input.data \
+  --reference profile013_radius_fixed_merged/merged_profile.dat
+```
+
+The separate `_smoke/` directory checks initialization and a short advance to
+0.001 physical seconds. Its end-time cap limits the macro step, so its timing
+is not a full eight-level benchmark. The existing five-minute monitor follows
+the replacement run. An eight-level synchronization can take much longer
+than a two-level step; check CPU activity and timestamps before calling it
+stalled. `progress.json` reports accepted synchronized steps, not substeps.
+
+
+### Saha/LTS optimization and optional approximation
+
+The existing EoS and LTS structure is retained; no new solver classes are added.
+Temperature and free-electron roots reuse old values as initial guesses, expand
+a bracket and try safeguarded Newton steps using analytic equilibrium derivatives.
+Brent with bisection fallback remains available when a Newton step is unsuitable.
+Isotope groups cache only table topology, and Saha uses local fixed-size arrays
+for abundances and weights. Root accuracy and
+RhoE energy preservation remain enforced; the lower-endpoint bracket tolerance
+is 5e-9 to match the previous 1e-8 midpoint bracket accuracy.
+
+For an enabled ionized Saha EoS, LTS reconstruction and its built-in geometric
+source use the already refreshed stage. Unchanged accepted cells copied into a
+stage keep their thermodynamic caches; predicted cells and ghosts are refreshed.
+Other EoS paths retain their previous conversion order.
+
+```text
+lts_saha_frozen_predictor = false
+```
+
+This new switch defaults to false. Setting it true freezes the predicted charge
+fractions only while recovering LTS stage pressure/temperature from rho/energy.
+Accepted cell updates still solve full Saha equilibrium. A failed frozen solve
+or negative gas thermal energy falls back to equilibrium. No global old-electron
+flag is added to Cell. This approximation affects intermediate pressure/fluxes;
+its accuracy must be checked at the physical times of interest.
+
+Performance reports now include EoS Saha solves, temperature trials, Saha charge
+residuals and frozen-predictor/fallback counts. All comparisons must use equal
+physical end times; LTS macro-step counts cannot be compared directly to global
+RK2 step counts. The standalone benchmark helper lives in `unit_test/`.
+
+
+Historical optimized run: `saha_optimized_L8_cfl04_10000s_20261205T135133Z/` (launched 2026-12-05
+13:53 UTC), target 10000 physical seconds, LTS 8 levels, CFL=0.4,
+`lts_saha_frozen_predictor=true`. This run was subsequently stopped and replaced.
+Its binary, source archive/diff, input
+hashes and preflight comparisons are retained in the run directory.
+
+Final-binary validation is in `saha_optimized_validation/summary.json`:
+
+| Physical interval | Configuration | Wall time |
+| --- | --- | ---: |
+| 0–0.001 s | Preserved old exact binary | 28.31 s |
+| 0–0.001 s | Optimized exact binary | 3.65 s |
+| 0–1 s | Optimized exact LTS | 127.53 s |
+| 0–1 s | Optimized frozen-predictor LTS | 61.00 s |
+
+At 1 s the maximum pressure relative difference is 3.00e-7 and the maximum
+charge-fraction absolute difference is 1.96e-9; both have positive thermal
+energy and internal-energy closure below 2.1e-8. Both runs accepted 7 macro
+steps and rejected 4 attempts. The approximate run used 559750 Saha solves
+versus 31753771 in the exact run; no frozen predictor required fallback.
+This early comparison does not certify the approximation through late recombination.
+
+The earlier `saha_optimized_benchmark/summary.json` uses the first optimized
+binary before tightening lower-endpoint bracket accuracy. At 0.1 s it measured
+16.00 s for LTS, 7.57 s for frozen LTS, and 248.98 s for global RK2. The same-CFL
+LTS/RK2 shock-region pressure difference is about 7.4%; these are equal-time
+cost comparisons, not equal-error convergence comparisons.
+
+The shared `animate.py --hplus` option adds a hydrogen ionization map and radial
+profile alongside density, velocity and pressure. It plots
+`X(HII)/(X(H-)+X(HI)+X(HII))`, including H- when present, with a fixed [0,1]
+scale; it does not plot the HII mass fraction of the entire mixture.
+Combine it with `--plot spherical --cgs --log --log-x --log-map-radius` and
+`--radial-grid RUN/output/initial_envelope.csv` for this stretched spherical
+grid. When rendering an active run, select only snapshots whose completed
+writes are recorded in `RUN/run.log`. Playback frames have equal duration,
+while the displayed time is the actual snapshot time in seconds.
+
+
+### Additional conservative thin-shell merge
+
+The optional case-only compile flag `HD_CCSN_MERGE_THIN_SHELLS=1` merges
+three audited groups of the 2673-cell Saha model: original zero-based active
+intervals `[90,94)`, `[590,596)`, `[596,601)`. The default is zero. It removes
+12 cells, leaving 2561 stellar cells and 100 atmosphere cells. The first
+thermal-bomb cell and the main H/He interface at original face 596 are retained.
+The helper checks the original count and face positions before applying this
+specific plan; it is not a general remeshing policy for other input models.
+
+`thin_shell_merge.h` volume-averages conserved density, momentum, total energy
+and species densities after initial EoS recovery and before the thermal bomb.
+It recovers internal energy from the merged total energy and momentum, then
+refreshes Saha/EoS only in merged cells. Isotope masses are conserved, while
+individual charge-state fractions re-equilibrate. It never averages pressure
+as a substitute for energy. Unmerged cells are copied exactly. The report
+`output/shell_merge.json` records mass/energy conservation and the groups.
+Hydrodynamic energy conservation does not imply identical discrete gravitational
+potential energy or identical spatial resolution.
+
+Build the case with both `-DHD_NCOMP=27` and
+`-DHD_CCSN_MERGE_THIN_SHELLS=1`; retain LTS eight levels, CFL=0.4 and the
+chosen frozen-predictor setting. The separate comparison script and conservation
+check are documented in `unit_test/README.md`. Paired early/late comparisons are
+in `snec_grid_optimization_20261206T000815Z/`: at 218.7847--219.7847 physical
+seconds, 32.52 to 5.87 wall seconds, 60 to 7 accepted macro steps. This late
+comparison conservatively remaps a completed snapshot before the timing window;
+it does not establish agreement between two full evolutions from zero to
+10000 seconds. The local maximum pressure difference is 1.12%; the hydrogen
+ionization fraction maximum absolute difference is 5.04e-8.
+
+The replacement 10000-second run prepared on 2026-12-06 is
+`saha_shellmerge_L8_cfl04_10000s_20261206T002345Z/`: 2661 active cells, eight LTS levels, CFL=0.4,
+Exact and `lts_saha_frozen_predictor=true`. It starts from the original merged
+MESA input plus the conservative case remap and the same thermal bomb.
+This historical run stopped at 3493.923829 s after retries were exhausted;
+its accumulated composition-closure error motivated the roundoff correction
+below. Frozen source, inputs, binary hashes and the complete branch patch are
+retained alongside it.
+
+### Completed 100000-second run
+
+`saha_closure_L8_cfl04_100000s_20261206T024327Z/` completed normally on
+2026-12-06 at exactly 100000 physical seconds and step 249040. It used 2661
+active cells, eight LTS levels, CFL=0.4, Exact, 27 species, Saha and the frozen
+predictor. Output was written every 100 simulation steps, plus the initial,
+first and final states. Wall time was 53282.59 s (14 h 48 min), or 0.53283 wall
+seconds per physical second averaged over the full run. Its ten-minute monitor
+was removed after verified completion.
+
+Saha now closes each isotope total in its largest population after convergence.
+LTS corrects only composition errors within a floating-point roundoff budget,
+capped at 1e-10 of density; larger errors still reject the stage. Failed steps
+retain the original cause and cell/stage information. The correction does not
+change density, momentum or either energy slot. Final minimum gas thermal
+energy density was 8.01952e-5 erg/cm^3, maximum composition-sum error was
+4.44089e-16, and relative internal-energy closure residual was 2.33982e-8.
+The accumulated committed composition correction was 1.14557e-10 in code mass
+units, about 1.39434e-11 of the initial active-domain mass.
+
+The local run directory contains `progress.json`, `verification.json`, frozen
+source/input hashes, and the complete outputs. These generated archives stay
+local under the repository ignore rules. The rendering and SNEC comparison
+scripts are in `unit_test/`; their commands are documented in its README.
+The resulting five-field movie covers 0--100000 s. The existing SNEC Data_pA
+comparison uses the same profile013 source, but different mass cuts, bomb
+deposition and radiation physics; it is not a controlled solver benchmark.

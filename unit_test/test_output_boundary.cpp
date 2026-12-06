@@ -362,9 +362,24 @@ namespace
         const double small_dt = 1.2345678901234567e-12;
         io::Output(mesh, cfg, {}, large_step, precise_time, small_dt);
         check_csv(snapshot(cfg, large_step), mesh, large_step, precise_time, small_dt);
+        // The explicit cached-output path must report the same physical fields
+        // without changing the already refreshed simulation state.
+        auto updated = mesh;
+        hd_microphysics::refresh_thermodynamics(updated);
+        const auto updated_before = updated.cells;
+        io::Output(updated, cfg, {}, large_step, precise_time, small_dt, true);
+        check_csv(snapshot(cfg, large_step), updated, large_step, precise_time, small_dt);
+        for (std::size_t f = 0; f < updated.cells.size(); ++f)
+        {
+            assert(updated.cells[f].U.data == updated_before[f].U.data);
+            assert(updated.cells[f].temperature == updated_before[f].temperature);
+            assert(updated.cells[f].mean_molecular_weight == updated_before[f].mean_molecular_weight);
+        }
         auto vacuum = mesh;
         for (auto& cell : vacuum.cells) cell.U = hd_core::Conserved{};
         io::Output(vacuum, cfg, {}, 0, 0.0, 0.0);
+        check_csv(snapshot(cfg, 0), vacuum, 0, 0.0, 0.0);
+        io::Output(vacuum, cfg, {}, 0, 0.0, 0.0, true);
         check_csv(snapshot(cfg, 0), vacuum, 0, 0.0, 0.0);
         cfg.output_step_every = 0;
         expect_failure([&] { io::Output(mesh, cfg, hooks, 6, 0.6, 0.1); });

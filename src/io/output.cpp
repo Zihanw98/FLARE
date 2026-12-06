@@ -30,7 +30,8 @@ namespace io
         const hd_user::UserHooks& hooks,
         std::size_t step,
         double time,
-        double dt
+        double dt,
+        bool thermodynamics_updated
     )
     {
         performance::Scope timer(performance::Section::Output);
@@ -109,10 +110,11 @@ namespace io
                 continue;
             const auto& cell = mesh.cells[flat];
             const auto volume = mesh.volume_cell[flat];
-            // Recover all reported thermodynamic quantities from the same U.
-            // Output must not refresh or otherwise modify the simulation cell.
+            // The main loop supplies freshly updated states. Other callers keep
+            // the default recovery on a copy; output never modifies the cell.
             auto state = cell;
-            hd_microphysics::refresh_thermodynamics(state);
+            if (!thermodynamics_updated)
+                hd_microphysics::refresh_thermodynamics(state);
             const auto W = state.Get_Primitives_From_Updated_State();
             if (!is_ghost)
             {

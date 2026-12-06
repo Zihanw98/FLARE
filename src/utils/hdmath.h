@@ -5,6 +5,7 @@
 #pragma once
 
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <initializer_list>
@@ -13,6 +14,94 @@
 
 namespace hdmath
 {
+
+    // Brent's bracketed solve. Return the lower x endpoint once the bracket
+    // is narrower than x_tolerance (or an exactly zero residual is found).
+    // Endpoint residuals are supplied so expensive EoS evaluations are reused.
+    template<class Function>
+    double brent(Function&& function, double a, double b, double fa, double fb,
+                 double x_tolerance = 1e-8, int max_iterations = 200)
+    {
+        if (!std::isfinite(a) || !std::isfinite(b) || a >= b ||
+            !std::isfinite(fa) || !std::isfinite(fb) ||
+            !std::isfinite(x_tolerance) || x_tolerance <= 0.0 || max_iterations <= 0 ||
+            (fa != 0.0 && fb != 0.0 && std::signbit(fa) == std::signbit(fb)))
+            throw std::invalid_argument("brent: invalid bracket or tolerance");
+        if (fa == 0.0) return a;
+        if (fb == 0.0) return b;
+        if (std::abs(fa) < std::abs(fb)) { std::swap(a, b); std::swap(fa, fb); }
+        double c = a, fc = fa, d = c;
+        bool bisected = true;
+        for (int iteration = 0; iteration < max_iterations; ++iteration)
+        {
+            if (std::abs(b - a) <= x_tolerance) return std::min(a, b);
+            double s;
+            if (fa != fc && fb != fc)
+                s = a * (fb / (fa - fb)) * (fc / (fa - fc))
+                  + b * (fa / (fb - fa)) * (fc / (fb - fc))
+                  + c * (fa / (fc - fa)) * (fb / (fc - fb));
+            else
+                s = b - fb * ((b - a) / (fb - fa));
+            const double bound = a + 0.25 * (b - a);
+            if (!std::isfinite(s) || s <= std::min(bound, b) || s >= std::max(bound, b) ||
+                (bisected && (std::abs(s - b) >= 0.5 * std::abs(b - c) ||
+                              std::abs(b - c) < x_tolerance)) ||
+                (!bisected && (std::abs(s - b) >= 0.5 * std::abs(c - d) ||
+                               std::abs(c - d) < x_tolerance)))
+            {
+                s = a + 0.5 * (b - a);
+                bisected = true;
+            }
+            else bisected = false;
+            // Once interpolation reaches roundoff near b, probe toward the other
+            // endpoint by half the requested accuracy to close the bracket.
+            if (std::abs(s - b) < 0.5 * x_tolerance)
+                s = b + std::copysign(0.5 * x_tolerance, a - b);
+            const double fs = function(s);
+            if (!std::isfinite(fs)) throw std::runtime_error("brent: nonfinite residual");
+            if (fs == 0.0) return s;
+            d = c; c = b; fc = fb;
+            if (std::signbit(fa) != std::signbit(fs)) { b = s; fb = fs; }
+            else { a = s; fa = fs; }
+            if (std::abs(fa) < std::abs(fb)) { std::swap(a, b); std::swap(fa, fb); }
+        }
+        throw std::runtime_error("brent: maximum iterations exceeded");
+    }
+
+    // Try a few Newton steps using the value/derivative already evaluated at x.
+    // Keep a sign bracket and the same lower-endpoint contract as brent(). A
+    // small correction is not convergence: probe across it to close the bracket.
+    // function(x) returns {f, df/dx}; unreliable derivatives fall back to Brent.
+    template<class Function>
+    double bracketed_newton(Function&& function, double a, double b, double fa, double fb,
+                            double x, double fx, double dfx, double x_tolerance)
+    {
+        if (!(a < b) || !std::isfinite(fa) || !std::isfinite(fb) ||
+            !std::isfinite(x_tolerance) || x_tolerance <= 0.0 || x < a || x > b ||
+            (fa != 0.0 && fb != 0.0 && std::signbit(fa) == std::signbit(fb)))
+            throw std::invalid_argument("bracketed_newton: invalid bracket");
+        for (int n = 0; n < 8; ++n)
+        {
+            if (fa == 0.0) return a;
+            if (fb == 0.0) return b;
+            if (b-a <= x_tolerance) return a;
+            const double correction = fx/dfx;
+            if (!std::isfinite(correction) || dfx == 0.0) break;
+            double trial = x-correction;
+            if (std::abs(correction) < 0.5*x_tolerance)
+                trial = x-std::copysign(0.5*x_tolerance, correction);
+            if (!(trial > a && trial < b)) break;
+            const auto value = function(trial);
+            if (!std::isfinite(value.first))
+                throw std::runtime_error("bracketed_newton: nonfinite residual");
+            x = trial; fx = value.first; dfx = value.second;
+            if (fx == 0.0) return x;
+            if (std::signbit(fx) == std::signbit(fa)) { a = x; fa = fx; }
+            else { b = x; fb = fx; }
+        }
+        return brent([&](double trial) { return function(trial).first; },
+                     a, b, fa, fb, x_tolerance);
+    }
 
     /**
      * @brief Solve f(x) = 0 by Newton-Raphson using a caller-supplied derivative.

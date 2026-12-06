@@ -79,6 +79,13 @@ namespace hd_source
         bool supplies_internal_energy = false; // legacy callbacks: derive thermal rate from E,m,rho
         TransportFunction transport_flux{}; // Only used when kind == Transport.
         StageUpdateFunction stage_update{};
+        // Optional LTS callback: thermodynamic caches are valid only at the given
+        // storage indices. Conserved U is predicted everywhere (e.g. self gravity).
+        // The associated stage_update must likewise use only U outside this list.
+        // Missing callback keeps the full-mesh thermodynamic refresh and checks.
+        std::function<void(const hd_core::MeshBlock&, double,
+            const config::SimulationConfig&, std::vector<hd_core::Conserved>&,
+            double&, const std::vector<std::size_t>&)> func_selected{};
     };
 
     /** @brief Ordered collection of source terms evaluated for each RHS. */
@@ -131,7 +138,8 @@ namespace hd_source
     SourceTerm make_constant_heating(double heating_rate);
 
     /** @brief Create a geometric source using the mesh passed at each evaluation. */
-    SourceTerm make_geometric_source();
+    // The prepared variant requires freshly refreshed stage thermodynamics.
+    SourceTerm make_geometric_source(bool thermodynamics_updated = false);
 
     SourceTerm make_spherical_self_gravity(SphericalGravityParams params);
     // Built-in source implementations; factories adapt them to SourceFunction.
@@ -159,7 +167,9 @@ namespace hd_source
         double time,
         const config::SimulationConfig& cfg,
         std::vector<hd_core::Conserved>& rhs,
-        double& dt_limit
+        double& dt_limit,
+        bool thermodynamics_updated = false,
+        const std::vector<std::size_t>* selected_cells = nullptr
     );
     void spherical_self_gravity(
         const hd_core::MeshBlock& mesh,
@@ -167,7 +177,8 @@ namespace hd_source
         const config::SimulationConfig& /*cfg*/,
         const SphericalGravityParams& params,
         std::vector<hd_core::Conserved>& rhs,
-        double& dt_limit
+        double& dt_limit,
+        const std::vector<std::size_t>* selected_cells = nullptr
     );
     /**
      * @brief Add rho * heating_rate to active-cell energy rates.

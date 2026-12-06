@@ -116,7 +116,7 @@ def main():
         f"-I{ROOT / 'src'}", f"-I{ROOT / 'third_party'}"] + [f"-I{path}" for path in includes]
     sources = [ROOT / path for path in ("unit_test/test_saha.cpp", "src/microphysics/ioniziation/saha.cpp",
         "src/microphysics/composition/species.cpp", "src/config/table.cpp", "src/utils/stringex.cpp",
-        "src/physcon/unit.cpp")]
+        "src/physcon/unit.cpp", "src/utils/performance.cpp")]
     summary = {}
     for ncomp in (2, 3, 6, 9):
         directory = build / f"ncomp{ncomp}"

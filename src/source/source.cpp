@@ -5,6 +5,7 @@
 #include "source.h"
 #include "user/user_api.h"
 #include "utils.h"
+#include "microphysics/eos/eos.h"
 
 namespace hd_source
 {
@@ -53,7 +54,12 @@ namespace hd_source
         }
         if(mesh.geometry != hd_core::Geometry::Cartesian)
         {
-            sources.push_back(make_geometric_source());
+            // LTS RK2 refreshes every cell read by the geometric source. Its
+            // selected callback uses the same prepared pressure on a subset.
+            const bool equilibrium = hd_microphysics::saha_enabled &&
+                (hd_microphysics::eos_type == hd_microphysics::Equation_of_State::Ionized ||
+                 hd_microphysics::eos_type == hd_microphysics::Equation_of_State::Ionized_Radiative);
+            sources.push_back(make_geometric_source(equilibrium && utils::iequals(cfg.time_integrator, "lts_rk2")));
         }
         if (cfg.constant_heating_enabled)
         {

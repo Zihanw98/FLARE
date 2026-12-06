@@ -145,7 +145,7 @@ int main(int argc, char* argv[])
         }
 
 
-        io::Output(mesh, cfg, hooks, step_current, t_current, 0.0);
+        io::Output(mesh, cfg, hooks, step_current, t_current, 0.0, true);
 
         auto source_list = hd_source::make_sources(cfg,mesh,hooks);
 
@@ -188,7 +188,10 @@ int main(int argc, char* argv[])
                 cfg.cfl,
                 dt_next,
                 &star_pressure_cache,
-                implicit_workspace.get()
+                implicit_workspace.get(),
+                // Output callbacks can modify U. Without one, initialization or
+                // the previous accepted step guarantees current active caches.
+                !hooks.useroutput
             );
             if (!std::isfinite(dt) || dt <= 0.0 ||
                 dt > remaining || t_current + dt <= t_current)
@@ -203,7 +206,7 @@ int main(int argc, char* argv[])
             performance::count(performance::Counter::Steps);
             performance::count(performance::Counter::CellUpdates, active_cells);
 
-            io::Output(mesh, cfg, hooks, step_current, t_current, dt);
+            io::Output(mesh, cfg, hooks, step_current, t_current, dt, true);
         }
 
 

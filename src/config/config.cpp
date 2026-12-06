@@ -190,6 +190,9 @@ namespace config
             {"lts_max_levels",[&cfg](const std::string& v){
                 cfg.lts_max_levels = parse_value<int>(v);
             }},
+            {"lts_saha_frozen_predictor",[&cfg](const std::string& v){
+                cfg.lts_saha_frozen_predictor = parse_value<bool>(v);
+            }},
             {"geometry",[&cfg](const std::string& v){
                 cfg.geometry = v;
             }},

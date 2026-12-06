@@ -18,7 +18,8 @@ namespace hydro
     /**
      * @brief Riemann solver for the configured EoS, with gas/vacuum interfaces.
      * @note Default/Mixed/Ionized retain the original analytic wave/sampling branches.
-     * Ionized_Radiative uses Hugoniot for shocks and RK4 integration for
+     * Ionized_Radiative uses a safeguarded Hugoniot Newton solve for shocks and
+     * adaptive Cash-Karp 5(4) integration for
      * rarefactions, assuming a single gas/radiation temperature. X, mu and each side's gas gamma
      * are frozen across its waves; Saha and radiation transport are not solved.
      * Constant specific ionization energy cancels from the wave relations and

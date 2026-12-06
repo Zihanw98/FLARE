@@ -63,6 +63,10 @@ namespace hd_time
      * Linear coarse predictors supply fine-stage states; shared trapezoidal
      * face integrals synchronize levels. Sources are reevaluated at stage times.
      * Uses cfg.lts_max_levels; retries commit neither states nor pressure hints.
+     * active_thermodynamics_updated permits reuse of the synchronized active
+     * states at entry; pass true only after a full EoS refresh and no subsequent
+     * state changes. Ghosts are still filled and refreshed. The default refreshes all cells.
+     * Accepted active states always have fully refreshed thermodynamics.
      * See docs/lts_rk2.md for accuracy assumptions and source evaluation costs.
      */
     double advance_lts_rk2(
@@ -70,7 +74,8 @@ namespace hd_time
         hydro::SpatialScheme spatial_scheme, const hydro::RiemannSolver& solver,
         const hd_source::SourceList& source_list, const config::SimulationConfig& cfg,
         const hd_user::UserHooks& hooks, double cfl,
-        hydro::StarPressureCache* star_pressure_cache = nullptr);
+        hydro::StarPressureCache* star_pressure_cache = nullptr,
+        bool active_thermodynamics_updated = false);
 
     // 对活跃单元执行 U += dt * rhs，通过 RhoE 校验并刷新候选状态。
     // rhs 与 mesh.cells 等长；dt 必须有限，零表示不更新。
@@ -116,6 +121,8 @@ namespace hd_time
      * commit with accepted states. Clear it when repurposing or remapping the mesh.
      * @param[in,out] implicit_workspace Required for Implicit; owns reusable solver storage
      * and adaptive-step history. Construct once with the mesh and configuration.
+     * @param[in] active_thermodynamics_updated Whether active states already have
+     * current EoS caches; used only by LTS RK2 to skip its entry refresh.
      * @return The finite positive timestep actually used; the caller advances time by this value.
      * @pre Active states and ghost states at time are initialized and consistent.
      * @throws std::invalid_argument If timestep/CFL settings or a required state are invalid.
@@ -124,6 +131,8 @@ namespace hd_time
      * boundary-filled candidate. When HD_NCOMP > 0, active-cell
      * composition is checked once after the complete step has committed; failure
      * throws without rolling back or retrying the step.
+     * @post All stored cells have current thermodynamic states. LTS RK2 retains
+     * its accepted active-cell refresh and refreshes only ghosts here.
      */
     double advance_one_step(
         hd_core::MeshBlock& mesh,
@@ -138,7 +147,8 @@ namespace hd_time
         double cfl,
         double& dt_next,
         hydro::StarPressureCache* star_pressure_cache = nullptr,
-        hd_implicit::Integrator* implicit_workspace = nullptr
+        hd_implicit::Integrator* implicit_workspace = nullptr,
+        bool active_thermodynamics_updated = false
     );
 
     // 同一次计算获取 RHS 和波速，先限制 dt，再更新活跃单元。

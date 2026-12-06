@@ -61,8 +61,8 @@ make -C unit_test -j4 TESTS="mesh facefield godunov" DIMENSIONS="2 3"
 | `state` | 原始量/守恒量转换、动能与压力、算术运算、真空、非法状态、各方向物理通量 |
 | `cell_conversion` | Cell 的 EoS 转换：副本隔离、Setter 保留 RhoP 热力学状态、失败时状态不变、双能量选择、全局/显式 EoS、真空；`HD_NCOMP=2` 时额外检查 H I/H II 混合物的全部四种 EoS 及组分模型构造函数的热力学状态 |
 | `eos` | RhoT/RhoP/RhoE 往返、热力学合法性、显式模型声速、真空；`HD_NCOMP=2` 时检查 Mixed/Ionized/辐射分支 |
-| `saha_eos` | `HD_NCOMP=2/3/6`：Saha 平衡的 RhoT/RhoP/RhoE 往返、低温/高温、H⁻、同位素守恒、双能量保持、配置开关、setter 的 allow_saha 透传、冻结组分的 Exact/HLL/物理通量、平衡 RK2/LTS RK2 步进、代码单位与失败回滚 |
-| `exact_eos` | `HD_NCOMP=2`：辐射通量、gamma=4/3 解析参照、稀疏波/激波/真空、接触间断、电离能输运以及周期网格守恒 |
+| `saha_eos` | `HD_NCOMP=2/3/6`：Saha 平衡的 RhoT/RhoP/RhoE 往返、低温/高温、H⁻、同位素守恒、双能量保持、配置开关、setter 的 allow_saha 透传、冻结组分的 Exact/HLL/物理通量、平衡 RK2/LTS RK2 步进、局部/全域热力学刷新逐值对照（多层、PCM/PLM、周期边界、自引力）、代码单位与失败回滚 |
+| `exact_eos` | `HD_NCOMP=2`：辐射通量、gamma=4/3 解析参照、稀疏波/激波/真空、正压力下界与真空回退、同压波状态复用（CGS/代码单位）、接触间断、电离能输运以及周期网格守恒 |
 | `nuclear` | Nuclear 热力学转换、声速和单位变换，HLL 与两种 exact 的公开通量接口，以及初始和生成真空的界面采样 |
 | `nuclear_wave` | Nuclear 单侧波函数的理想气体解析极限、跨核密度稀疏波与真空极限、独立 Hugoniot 激波状态、导数差分、弱激波及代码单位变换；Newton/二分星区求解的正压力区间、强膨胀回退和生成真空；转折压力两侧极短积分与单侧声速 |
 | `species` | 物种表、单态索引、按 `(Z,A)` 查询所有已激活电离态索引（按电荷排序，含负离子） |
@@ -265,3 +265,183 @@ actual thermal-source injection and boundary energy fluxes, verifies production
 output byte compatibility, and plots shock histories and multi-time profiles.
 The existing RK2/default-gravity workflow is retained. See the SNEC case README
 for the full reproducible commands and diagnostic definitions.
+
+### Supervised CCSN Saha runs
+
+`supervise_ccsn_saha.py` runs an isolated case directory containing `flare`,
+`parameters.txt`, `manifest.json`, and `inputs/species.json`. It records progress
+every ten seconds, checks completed snapshots for nonnegative thermal energy,
+composition normalization and EoS closure, and reaps the actual solver on exit.
+A directory with existing progress is refused; this is not a restart reader.
+
+```bash
+python3 unit_test/supervise_ccsn_saha.py /absolute/path/to/fresh/run
+python3 -m unittest discover -s unit_test -p test_supervise_ccsn_saha.py -v
+```
+
+`progress.json` distinguishes running, stopped, failed and verified completion.
+Only a successful solver exit and a validated final snapshot at the configured
+physical target produce `completed`. See the CCSN_MESA_day13 case README for
+the 10000-second run and its monitoring cadence.
+
+`prepare_ccsn_saha_merged.py` applies the existing `merge_mesa_grid.py` grouping
+and writes a runnable MESA-format input with all active isotope columns. It
+uses mass-weighted fractions, retains `h1` and `prot`, and checks isotope mass,
+total mass and radial momentum after serialization. It initializes from rho/P;
+it does not transfer a prior simulation's internal or total energy. Run its
+composition tests with `python3 -m unittest discover -s unit_test -p
+test_prepare_ccsn_saha_merged.py -v`.
+
+
+Saha optimization checks (no simulation main in the C++ tests):
+
+```bash
+python3 unit_test/validate_saha.py --build-dir unit_test/build/saha_optimized_validation
+make -C unit_test -j4 check NDIM=1 CPPFLAGS=-DHD_NCOMP=3 TESTS=saha_eos BUILD_DIR="$PWD/unit_test/build/saha_eos_ncomp3"
+make -C unit_test -j4 check NDIM=1 TESTS="newton eos lts_rk2 rk2 reconstruction source performance"
+```
+
+Also run `saha_eos` with NCOMP=2 and 6 in separate build directories. These cover
+RhoT/RhoP/RhoE, stale warm starts, H-, thermal positivity, units, transactional
+failure and both exact/frozen LTS predictors. `validate_saha.py` compares 408
+states with an independent 100-digit reference for NCOMP=2/3/6/9, including
+repeated solves and active-table changes. `test_newton.cpp` also checks the
+bracketed Brent solver on scaled, steep, flat and decreasing functions.
+
+`benchmark_ccsn_saha.py SOURCE_RUN BINARY NEW_DIRECTORY --seconds 0.1` creates
+isolated exact LTS, frozen-predictor LTS and global RK2 cases from the same merged
+input. It advances every case to the same physical time, validates complete
+snapshots and writes timings, call counts and state differences to `summary.json`.
+Use `--skip-rk2` for a longer exact/frozen comparison, and `--baseline-smoke OLD_RUN`
+to compare a new 0.001-second exact run with the preserved pre-optimization run.
+The script refuses to reuse run directories. The frozen switch is an approximation;
+short-run agreement alone does not establish accuracy through late recombination.
+
+`benchmark_lts_snapshot parameters.txt snapshot.csv [--performance-detail] [--main-loop]` runs
+a bounded LTS timing window from a completed CSV on the original MESA mesh.
+The detail flag records reconstruction, Riemann, equilibrium/fixed-composition
+EoS, nested Saha, and LTS prediction/update timings separately. These extra
+scopes do not read the clock in summary/off modes. Use `self_seconds` for
+additive breakdowns: equilibrium EoS inclusive time already includes Saha,
+and LTS prediction/update inclusive time includes its EoS and boundary work. This
+driver reconstructs conserved fields and refreshes thermodynamic caches; it is
+for matched timing comparisons, not a full checkpoint restart. Setup and final
+snapshot output are excluded from its reported advancement time.
+
+With `--main-loop`, the timed window calls `advance_one_step` and scheduled
+`Output` on every step, as the simulation main does. Initialization is still
+excluded; per-step diagnostics and scheduled snapshots are included. For an
+older source tree without the thermodynamic-reuse arguments, compile this same
+driver with `-DFLARE_BENCH_LEGACY_THERMO` and that tree's headers and objects.
+`benchmark_lts_refresh.py SOURCE BEFORE AFTER NEW_DIRECTORY --snapshot CSV
+--main-loop --seconds 0.1 --repeats 2` alternates before/after order, checks all
+completed snapshots, and compares both equilibrium and frozen predictors.
+Add `--after-performance-detail` to profile only AFTER. Passing the same
+instrumented binary as BEFORE and AFTER compares summary/detail overhead and
+verifies that enabling detailed timers leaves the output unchanged.
+
+The `saha_eos` tests additionally compare synchronized-cache reuse against full
+entry refresh with self-gravity, check stale-energy recovery at 300/7000/1e8 K,
+and verify cached output does not invoke Saha or mutate cells. `output_boundary`
+checks cached CSV fields and vacuum output in each dimension.
+`check_ccsn_thermo_boundary.cpp` links the 27-species framework and
+`tests/CCSN_MESA_day13/user_problem.cpp`; run it with the CCSN parameters path.
+It checks stale donors, positive/negative velocities, the dual-energy branch,
+one EoS solve per boundary fill, and nonnegative thermal energy. Build commands
+and paired results for this change are retained in
+`tests/CCSN_MESA_day13/thermo_reuse_validation_20261205/`.
+
+Radiative Exact inner-solver checks use the existing two-species fixture:
+
+```bash
+make -C unit_test -j3 check NDIM=1 CPPFLAGS=-DHD_NCOMP=2 \
+  BUILD_DIR="$PWD/unit_test/build/exact_inner_ncomp2" TESTS='exact_eos performance'
+```
+
+`exact_eos` compares the safeguarded shock-density Newton solve against the
+previous bisection algorithm and Cash-Karp rarefactions against the previous
+adaptive RK4 algorithm, in CGS and scaled units. It also checks the independent
+gamma=4/3 analytic solution, weak/strong waves, vacuum, wave-cache reuse and
+periodic energy/species conservation. The shock comparison spans radiation/gas
+pressure ratios 1e-10 to 1e10 and pressure jumps from 2e-7 to about 1e6.
+
+Detailed performance reports now split Exact pressure solving, radiative shock
+density solving, radiative rarefaction integration and fan sampling. Temperature
+iterations, shock residuals/Newton/bisection steps, rarefaction RHS/attempts/
+rejections and fan iterations are counters, without per-iteration clock reads.
+Inclusive timings overlap; use self times for additive breakdowns. No physics
+switch or convergence tolerance is changed by these optimizations.
+
+
+Saha now optionally returns `dYe/dlnT` and `dUion/dlnT` at fixed density and
+isotope totals. The `saha_eos` six-species fixture checks these against centered
+temperature differences in CGS and scaled units, including neutral/ionized
+limits. Its tolerance includes amplification of the existing charge-root
+error by finite differencing. `newton` exercises safe Newton steps and Brent
+fallback with zero or badly scaled derivatives. The 408 independent Saha
+reference cases remain applicable.
+
+Composition closure regressions use the same commands above. `validate_saha.py`
+also repeats each fixed-temperature equilibrium solve 1000 times and checks
+isotope mass drift. The 1D `saha_eos` fixture dilutes a uniform mixture by about
+12 orders of magnitude over 300 steps, with both equilibrium and frozen LTS
+predictors. It checks composition closure and the analytic Heun update of rho,
+momentum and both energies. An injected 1e-8 composition defect must be rejected
+with the stage, cell, timestep and original cause preserved, without committing
+state or correction diagnostics. The existing multidimensional and local/full
+refresh comparisons still apply.
+
+For Saha-enabled Ionized/Ionized_Radiative LTS RK2, small closure errors are
+limited by `64*epsilon*(NCOMP+2*NDIM*substeps)*max(rho,base_rho)` and by a 1e-10
+relative cap. Larger errors are not normalized. Performance reports include
+`lts_composition_correction_mass`: the accumulated `V*sum_k|delta rho_k|` in code
+mass units from committed local updates only, excluding predictions and retries.
+It bounds the direct isotope-mass adjustment from this closure; it does not
+measure Saha redistribution or indirect changes to subsequent fluxes.
+
+The case-specific conservative merge check links the 27-species framework and
+the unmerged case initializer. Build from the repository root:
+
+```bash
+make -C unit_test -j3 ccsn-shell-merge-audit NDIM=1 CPPFLAGS=-DHD_NCOMP=27 \
+  BUILD_DIR="$PWD/unit_test/build/ccsn_shell_merge"
+```
+
+Run `check_ccsn_shell_merge PARAMETERS OUTPUT_DIRECTORY` from a run directory
+where the relative composition path resolves. The parameter file must describe
+the audited 2673-cell profile. The check verifies mass, momentum, hydro total
+energy and isotope conservation, thermal positivity, unchanged bomb cell,
+preserved H/He interface, and transactional rejection of an incompatible mesh.
+It includes nonuniform velocity to test unresolved kinetic energy on merging.
+
+`benchmark_ccsn_shell_merge.py SOURCE_RUN BEFORE AFTER NEW_DIRECTORY --seconds 1
+--repeats 2` compares serial AB/BA full initialization runs. BEFORE has the merge
+compile flag off; AFTER has it on. For a late diagnostic window, use the same
+`benchmark_lts_snapshot` binary for both and add `--snapshot COMPLETED_CSV`;
+the script passes `--merge-shells` only to AFTER. The driver applies the remap
+before timing. This is a comparison window, not a production restart method.
+It checks every completed snapshot and compares fine/coarse profiles on common
+coarse volumes, including hydrogen-mass-weighted ionization differences.
+
+`python3 unit_test/animate_ccsn_polar.py RUN_DIRECTORY --frames 360 --fps 12`
+renders a verified completed CCSN run to `RUN_DIRECTORY/animations/`. The five
+rows show density, signed radial velocity, pressure, temperature and HII fraction
+of all hydrogen. Left panels repeat the spherical solution in angle with a
+logarithmic radial coordinate; right panels retain every active radial cell.
+Frames use the nearest saved state to uniformly spaced physical times, include
+both endpoints, and display their actual timestamps. Units and species are read
+from snapshot metadata. Scales are fixed across all selected frames. The output
+includes an MP4, representative PNGs and a manifest of source files and times.
+Use `--preview` to render only the representative PNGs before making the movie.
+
+`python3 unit_test/compare_ccsn_saha_snec.py RUN_DIRECTORY SNEC_DATA_DIRECTORY`
+compares the completed CCSN Saha run with the existing profile013 SNEC Data_pA
+outputs. It writes five-field radial and enclosed-mass figures and numerical
+diagnostics to `RUN_DIRECTORY/snec_comparison/`. Saved SNEC times use the nearest
+FLARE output. The final-time figure interpolates SNEC at fixed mass between its
+two bracketing outputs; this may smear the shock. Outer-envelope samples include
+the initial state, so initial EOS differences can be distinguished from evolution.
+The two runs differ in mass cut, bomb energy and deposition, radiation transport,
+radioactive heating and smoothing; these are profile discrepancies, not a
+controlled measurement of solver error. The SNEC shell data are piecewise
+constant for the reported point samples and volume-weighted norms.

@@ -59,6 +59,32 @@ class CompositionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "requires comp_"):
             read_snapshot(path, 0, composition=True)
 
+    def test_hplus_uses_total_hydrogen_including_negative_ions(self):
+        path = self.root / "frame_00000000.csv"
+        path.write_text(
+            "# step=0\n# time=0\n# unit_mass=16\n# unit_length=2\n"
+            "# unit_time=4\n# unit_temperature=300\n"
+            "# comp_0_name=HI\n# comp_1_name=HII\n"
+            "# comp_2_name=He_I\n# comp_3_name=H-\n"
+            "x,rho,vx,p,comp_2,comp_1,comp_3,comp_0,is_ghost\n"
+            "0.5,2,0,3,0.6,0.2,0.1,0.1,0\n"
+            "1.5,2,0,3,1,0,0,0,0\n"
+            "-0.5,2,0,3,0,1,0,0,1\n")
+        frame, _, _, _ = prepare([(0, path)], cgs=True, log=True, hplus=True)
+        self.assertEqual(frame.fields[-1][0], "hplus_fraction")
+        np.testing.assert_allclose(frame.values[-1], [[0.5, 0.]])
+        self.assertEqual(display_label(*frame.fields[-1][:2], False, True),
+                         "H+ fraction of all hydrogen")
+        reloaded = read_snapshot(path, 0, cgs=True, fields=frame.fields)
+        np.testing.assert_array_equal(reloaded.values, frame.values)
+
+    def test_hplus_requires_named_hydrogen_and_accepts_no_negative_ion(self):
+        path = self.snapshot()
+        np.testing.assert_array_equal(read_snapshot(path, 0, hplus=True).values[-1], 0.)
+        path.write_text(path.read_text().replace("# comp_1_name=HII\n", ""))
+        with self.assertRaisesRegex(ValueError, "HI and HII species metadata"):
+            read_snapshot(path, 0, hplus=True)
+
 
 if __name__ == "__main__":
     unittest.main()

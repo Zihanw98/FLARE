@@ -12,6 +12,7 @@ namespace performance
 Mode mode = Mode::Off;
 RootStatistics exact_roots{};
 std::array<std::uint64_t, counter_count> counters{};
+long double lts_composition_correction_mass = 0.0;
 namespace
 {
 std::array<Measurement, section_count> totals{};
@@ -21,11 +22,18 @@ constexpr std::array<const char*, section_count> names{{
     "face_fluxes", "reconstruction", "riemann", "flux_divergence",
     "sources", "gravity", "geometry_source", "heating", "boundary",
     "state_update", "mesh_copy", "validation", "output",
-    "output_snapshot_and_diagnostics", "output_diagnostics_only"
+    "output_snapshot_and_diagnostics", "output_diagnostics_only",
+    "eos_equilibrium", "eos_fixed_composition", "saha", "lts_prediction",
+    "exact_pressure", "exact_radiation_shock", "exact_radiation_rarefaction", "exact_fan_sample"
 }};
 constexpr std::array<const char*, counter_count> counter_names{{
     "accepted_steps", "active_cell_updates", "rk2_attempts", "rk2_rejected_attempts",
-    "snapshots"
+    "snapshots", "eos_saha_solves", "eos_temperature_trials", "saha_solves", "saha_residuals",
+    "frozen_saha_predictors", "frozen_saha_predictor_fallbacks",
+    "lts_thermo_refreshes", "lts_thermo_skipped",
+    "exact_radiation_thermo", "exact_temperature_iterations", "exact_shock_evaluations",
+    "exact_shock_newton_steps", "exact_shock_bisection_steps", "exact_rarefaction_rhs",
+    "exact_rarefaction_attempts", "exact_rarefaction_rejected", "exact_fan_iterations"
 }};
 void require_closed()
 {
@@ -40,6 +48,7 @@ void configure(Mode requested)
     totals = {};
     counters = {};
     exact_roots = {};
+    lts_composition_correction_mass = 0.0;
     mode = requested;
 }
 const std::array<Measurement, section_count>& measurements() noexcept { return totals; }
@@ -80,6 +89,8 @@ void report(std::ostream& out, bool success)
          << evolution << " s\n";
     for (std::size_t i = 0; i < counter_count; ++i)
         text << counter_names[i] << "=" << counters[i] << (i + 1 == counter_count ? '\n' : ' ');
+    text << std::scientific << "LTS composition correction (absolute code mass): "
+         << lts_composition_correction_mass << '\n' << std::fixed;
     if (steps && evolution > 0)
         text << "Evolution throughput: " << std::setprecision(2) << steps / evolution
              << " steps/s; " << 1000 * evolution / steps << " ms/step (including output)\n";
@@ -94,9 +105,9 @@ void report(std::ostream& out, bool success)
     text << "Inclusive includes nested scopes; self excludes them. Self % uses total wall time.\n"
          << "Do not sum inclusive times. Snapshot timing includes its diagnostics and user output.\n";
     if (detailed())
-        text << "Detail mode times EVERY face reconstruction/Riemann call; overhead can be significant.\n";
+        text << "Detail mode times EVERY face reconstruction/Riemann and EoS/Saha call, plus LTS prediction/update; overhead can be significant.\n";
     else
-        text << "Use --performance-detail to split face_fluxes into reconstruction and Riemann.\n";
+        text << "Use --performance-detail for reconstruction, Riemann, EoS/Saha and LTS prediction/update timings.\n";
     text << std::left << std::setw(34) << "Section" << std::right << std::setw(12) << "Calls"
          << std::setw(16) << "Inclusive(s)" << std::setw(16) << "Self(s)" << std::setw(12) << "Self %" << '\n';
     for (std::size_t i = 0; i < section_count; ++i)
@@ -120,6 +131,7 @@ void write_json(std::ostream& out, bool success)
          << "{\n  \"schema_version\": 1,\n  \"status\": \"" << (success ? "completed" : "failed")
          << "\",\n  \"mode\": \"" << (detailed() ? "detail" : (enabled() ? "summary" : "off"))
          << "\",\n  \"clock\": \"steady_clock_wall\",\n  \"wall_seconds\": " << wall_seconds()
+         << ",\n  \"lts_composition_correction_mass\": " << lts_composition_correction_mass
          << ",\n  \"counters\": {";
     for (std::size_t i = 0; i < counter_count; ++i)
         text << (i ? "," : "") << "\n    \"" << counter_names[i] << "\": " << counters[i];

@@ -36,7 +36,13 @@ namespace hd_source
                            const config::SimulationConfig& cfg,
                            std::vector<hd_core::Conserved>& rhs, double& dt_limit) {
                 constant_heating(mesh, time, cfg, heating_rate, rhs, dt_limit);
-            }, true};
+            }, true, {}, {},
+            [heating_rate](const hd_core::MeshBlock& mesh, double time,
+                          const config::SimulationConfig& cfg,
+                          std::vector<hd_core::Conserved>& rhs, double& limit, const auto&) {
+                // U alone supplies both the rate and the global heating limit.
+                constant_heating(mesh, time, cfg, heating_rate, rhs, limit);
+            }};
     }
 
     void constant_heating(

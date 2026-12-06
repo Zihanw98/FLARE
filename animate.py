@@ -51,6 +51,9 @@ comp_<index>_name metadata (for example HI, HII, He_I). These dimensionless
 fields use a fixed linear [0,1] scale, including all-zero species, with --cgs/--log too.
 --thermodynamics adds mean_molecular_weight and temperature. With --cgs,
 temperature is converted to kelvin; molecular weight remains dimensionless.
+--hplus adds X(HII)/(X(H-)+X(HI)+X(HII)) using species-name metadata, on a
+fixed [0,1] scale. H- is included when present. Hydrogen-free cells display
+zero by convention; that value does not imply the presence of neutral hydrogen.
 --streamlines overlays instantaneous velocity streamlines on 2D rho/pressure
 maps, including HTML output. Nonuniform grids are interpolated for tracing.
 Scales are fixed over selected frames; ghost cells are excluded. Stride counts
@@ -135,7 +138,8 @@ def find_files(directory, prefix, stride):
     return selected
 
 
-def read_snapshot(path, step, cgs=False, fields=None, composition=False, thermodynamics=False):
+def read_snapshot(path, step, cgs=False, fields=None, composition=False, thermodynamics=False,
+                  hplus=False):
     """Read standard fields, or caller-selected (column, label, colormap) tuples."""
     before = signature(path)
     metadata = {}
@@ -240,8 +244,24 @@ def read_snapshot(path, step, cgs=False, fields=None, composition=False, thermod
         if thermodynamics:
             fields += (("mean_molecular_weight", "mean molecular weight", "viridis"),
                        ("temperature", "temperature", "inferno"))
+        if hplus:
+            fields += (("hplus_fraction", "H+ fraction of all hydrogen", "viridis"),)
     fields = tuple(field for field in fields
                    if len(y) > 1 or field[0] != "vy")
+    if any(field[0] == "hplus_fraction" for field in fields):
+        species = {value: key.removesuffix("_name") for key, value in metadata.items()
+                   if re.fullmatch(r"comp_\d+_name", key)}
+        if not {"HI", "HII"}.issubset(species):
+            raise ValueError(f"--hplus requires HI and HII species metadata: {path}")
+        keys = [species[name] for name in ("H-", "HI", "HII") if name in species]
+        if any(key not in columns for key in keys):
+            raise ValueError(f"--hplus species metadata references missing columns: {path}")
+        hydrogen = np.array([columns[key] for key in keys])
+        if not np.isfinite(hydrogen).all() or np.any(hydrogen < 0):
+            raise ValueError(f"--hplus requires finite nonnegative hydrogen abundances: {path}")
+        total_hydrogen = hydrogen.sum(axis=0)
+        columns["hplus_fraction"] = np.divide(columns[species["HII"]], total_hydrogen,
+            out=np.zeros_like(total_hydrogen), where=total_hydrogen > 0)
     required = ["x", *[field[0] for field in fields]]
     required += [key for key in ("y", "z") if key in columns]
     if any(key not in columns for key in required):
@@ -470,14 +490,14 @@ def density_normalization(knots, positions):
     return FuncNorm((forward, inverse), vmin=10.**knots[0], vmax=10.**knots[-1], clip=True)
 
 
-def prepare(files, cgs=False, log=False, composition=False, thermodynamics=False):
+def prepare(files, cgs=False, log=False, composition=False, thermodynamics=False, hplus=False):
     reference = None
     records = []
     previous_time = -np.inf
     for i, (step, path) in enumerate(files):
         stamp = signature(path)
         snapshot = read_snapshot(path, step, cgs=cgs, composition=composition,
-                                 thermodynamics=thermodynamics)
+                                 thermodynamics=thermodynamics, hplus=hplus)
         if log:
             for k, (name, _, _) in enumerate(snapshot.fields):
                 if name in ("rho", "p") and np.any(snapshot.values[k] <= 0):
@@ -631,7 +651,7 @@ def animate(reference, records, lower, upper, args):
         logarithmic = args.log and name in ("rho", "p")
         if logarithmic:
             lo, hi = logarithmic_limits(lo, hi)
-        elif name.startswith("comp_"):
+        elif name.startswith("comp_") or name == "hplus_fraction":
             lo, hi = 0.0, 1.0
         elif name in ("vx", "vy"):
             lo, hi = velocity_color_limits(lo, hi, getattr(args, "velocity_min", None),
@@ -691,7 +711,7 @@ def animate(reference, records, lower, upper, args):
             left.set_yticks([])
             left.set_ylabel("repeated 1D")
         line, = right.plot(plotted_axis, profile_values(reference, k), linewidth=1.5)
-        if name.startswith("comp_"):
+        if name.startswith("comp_") or name == "hplus_fraction":
             # Keep X=0 and X=1 curves visible on the fixed range's boundary.
             line.set(zorder=3, clip_on=False)
         pad = max((upper[k] - lower[k]) * 0.05, max(abs(lower[k]), abs(upper[k])) * 0.01, 1e-12)
@@ -700,7 +720,7 @@ def animate(reference, records, lower, upper, args):
         if log_x:
             right.set_xscale("log")
         right.set(xlim=profile_limits,
-                  ylim=(lo, hi) if logarithmic or name.startswith("comp_") or density_bounds
+                  ylim=(lo, hi) if logarithmic or name.startswith("comp_") or name == "hplus_fraction" or density_bounds
                   else (lower[k] - pad, upper[k] + pad),
                   xlabel=profile_label, ylabel=label,
                   title=f"{label}({'r' if spherical else 'y' if along_y else 'x'})" + cut_label)
@@ -722,7 +742,8 @@ def animate(reference, records, lower, upper, args):
             raise ValueError(f"Snapshot changed since scanning: {path}; rerun")
         snapshot = read_snapshot(path, step, cgs=reference.cgs,
                                  composition=any(name.startswith("comp_") for name, _, _ in reference.fields),
-                                 thermodynamics=any(name == "temperature" for name, _, _ in reference.fields))
+                                 thermodynamics=any(name == "temperature" for name, _, _ in reference.fields),
+                                 hplus=any(name == "hplus_fraction" for name, _, _ in reference.fields))
         check_grid(snapshot, reference)
         if signature(path) != stamp:
             raise ValueError(f"Snapshot changed since scanning: {path}; rerun")
@@ -961,7 +982,7 @@ def save_plotly(reference, records, lower, upper, args):
                 ticks = np.linspace(lo, hi, 3)
             color_ticks = dict(tickmode="array", tickvals=ticks.tolist(),
                                ticktext=[f"{10.0**tick:.2g}" for tick in ticks])
-        elif name.startswith("comp_"):
+        elif name.startswith("comp_") or name == "hplus_fraction":
             lo, hi = 0.0, 1.0
         elif name in ("vx", "vy"):
             lo, hi = velocity_color_limits(lo, hi, getattr(args, "velocity_min", None),
@@ -1036,7 +1057,7 @@ def save_plotly(reference, records, lower, upper, args):
                          range=np.log10(profile_limits).tolist() if log_x else list(profile_limits),
                          autorange=False, row=row, col=2)
         fig.update_yaxes(title_text=label, type="log" if logarithmic else "linear",
-                         range=[profile_lo, profile_hi] if logarithmic or name.startswith("comp_") or density_bounds
+                         range=[profile_lo, profile_hi] if logarithmic or name.startswith("comp_") or name == "hplus_fraction" or density_bounds
                          else [float(lower[k]) - pad, float(upper[k]) + pad],
                          autorange=False, row=row, col=2)
     # Append overlays after all heatmap/profile pairs to preserve their indices.
@@ -1086,7 +1107,8 @@ def save_plotly(reference, records, lower, upper, args):
                 raise ValueError(f"Snapshot changed since scanning: {path}; rerun")
             snapshot = read_snapshot(path, step, cgs=reference.cgs,
                                      composition=any(name.startswith("comp_") for name, _, _ in reference.fields),
-                                     thermodynamics=any(name == "temperature" for name, _, _ in reference.fields))
+                                     thermodynamics=any(name == "temperature" for name, _, _ in reference.fields),
+                                     hplus=any(name == "hplus_fraction" for name, _, _ in reference.fields))
             check_grid(snapshot, reference)
             if signature(path) != stamp:
                 raise ValueError(f"Snapshot changed since scanning: {path}; rerun")
@@ -1148,6 +1170,8 @@ def main():
                         help="Add all species mass fractions, labeled from CSV metadata, on a fixed [0,1] scale")
     parser.add_argument("--thermodynamics", action="store_true",
                         help="Add mean molecular weight and temperature (kelvin with --cgs)")
+    parser.add_argument("--hplus", action="store_true",
+                        help="Add HII fraction of all hydrogen, including H- in the denominator")
     parser.add_argument("--log", action="store_true",
                         help="Logarithmic color scales and profile y axes for positive rho/pressure; velocity stays linear")
     parser.add_argument("--plotly", action="store_true", help="Save an offline interactive HTML viewer")
@@ -1212,7 +1236,7 @@ def main():
         files = find_files(args.directory, args.prefix, args.stride)
         reference, records, lower, upper = prepare(files, cgs=args.cgs, log=args.log,
                                                   composition=args.composition,
-                                                  thermodynamics=args.thermodynamics)
+                                                  thermodynamics=args.thermodynamics, hplus=args.hplus)
         if args.radial_grid is not None:
             reference.radial_edges = read_radial_grid(args.radial_grid, reference)
         if args.plotly or (args.output and args.output.suffix.lower() == ".html"):
