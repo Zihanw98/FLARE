@@ -35,6 +35,10 @@ CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake
 
+# Keep files directly inside tests/<problem>/ eligible for version control.
+# All subdirectories, including inputs, results, and run archives, stay local.
+/tests/*/*/
+
 # Test outputs, visualizations and run logs
 /runs/
 /output/
@@ -67,7 +71,7 @@ cmake_install.cmake
 /unit_test/**/*_[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].csv
 
 # Temporary files from local builds/runs. These rules do not remove local data
-# or stop tracking files already committed (including archived CCSN results).
+# or stop tracking files already committed.
 *.tmp
 /*.pid
 /tests/**/*.pid
