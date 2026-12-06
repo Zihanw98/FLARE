@@ -234,7 +234,6 @@ production objects, accounts for fixed-core and shell self-gravity plus actual
 boundary gas/mass fluxes, and verifies its snapshots against production runs.
 It records the raw update residual separately from energy added by synchronization.
 Results: `compatibility.json`, `energy_summary.json`, and per-step `energy_audit.csv`.
-See `tests/CCSN_Simple/gravity_comparison_20261129/RESULTS.md` for the completed run.
 
 `check_ccsn_euler_gravity.cpp` links the existing CCSN initializer and calls the
 production Euler integrator. It independently integrates spherical binding energy
@@ -254,7 +253,7 @@ self-gravitating, zero-central-mass CCSN case. Outputs are `energy.csv` for acce
 states and, on rejection, `failed_cells.csv` for the uncommitted candidate.
 Exit status 1 indicates a production Euler rejection, not a completed collapse.
 The November 29 run conserves global energy to roundoff but rejects negative
-thermal energy at the core surface; see the case's `VALIDATION.md`.
+thermal energy at the core surface.
 
 ### SNEC comparison with conservative gravity
 

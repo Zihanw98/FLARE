@@ -39,6 +39,10 @@ cmake_install.cmake
 # All subdirectories, including inputs, results, and run archives, stay local.
 /tests/*/*/
 
+# Keep README files as the only Markdown documents under tests.
+/tests/**/*.md
+!/tests/**/README.md
+
 # Test outputs, visualizations and run logs
 /runs/
 /output/

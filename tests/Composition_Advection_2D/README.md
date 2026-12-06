@@ -68,5 +68,3 @@ python3 animate.py tests/Composition_Advection_2D/output_sharp_128/output blob \
 ```
 
 显示 rho、vx、vy、P、两个组分、mu、T 的二维图和固定切面。切面默认 y=L/2；团块穿过周期边界时会出现在两侧。`--thermodynamics` 对旧 CSV 是可选的，缺少新列的旧输出仍能按原命令绘制。`--log` 仍只影响 rho 和 P；mu/T 保持线性。
-
-复现结果见 `VALIDATION.md`。

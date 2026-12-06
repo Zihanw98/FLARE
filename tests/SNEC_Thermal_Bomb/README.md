@@ -3,7 +3,6 @@
 This case imports SNEC's actual initial spherical shells into the current FLARE
 framework and compares early shock propagation through 100 physical seconds.
 All adapters and analysis live in `unit_test/`; neither solver's source is edited.
-See [VALIDATION.md](VALIDATION.md) for measured results and limits.
 
 ## Reproduce
 
@@ -171,5 +170,3 @@ snapshots are compared byte-for-byte to their production counterparts. This is a
 stronger FLARE energy check than the original log-based diagnostic, which still
 appears in `summary.json` and omits boundary fluxes. SNEC's heating diagnostic
 remains a reconstruction from finite-precision logs.
-
-Results and limitations: [CONSERVATIVE_GRAVITY_20261130.md](CONSERVATIVE_GRAVITY_20261130.md).
