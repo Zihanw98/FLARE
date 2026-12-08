@@ -70,7 +70,8 @@ namespace hd_time
         hydro::SpatialScheme spatial_scheme, const hydro::RiemannSolver& solver,
         const hd_source::SourceList& source_list, const config::SimulationConfig& cfg,
         const hd_user::UserHooks& hooks, double cfl,
-        hydro::StarPressureCache* star_pressure_cache = nullptr);
+        hydro::StarPressureCache* star_pressure_cache = nullptr,
+        bool active_thermodynamics_updated = false);
 
     // 对活跃单元执行 U += dt * rhs，通过 RhoE 校验并刷新候选状态。
     // rhs 与 mesh.cells 等长；dt 必须有限，零表示不更新。
@@ -138,7 +139,8 @@ namespace hd_time
         double cfl,
         double& dt_next,
         hydro::StarPressureCache* star_pressure_cache = nullptr,
-        hd_implicit::Integrator* implicit_workspace = nullptr
+        hd_implicit::Integrator* implicit_workspace = nullptr,
+        bool active_thermodynamics_updated = false
     );
 
     // 同一次计算获取 RHS 和波速，先限制 dt，再更新活跃单元。

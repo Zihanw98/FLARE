@@ -102,11 +102,22 @@ ValidatedOptions validate_lts_rk2_inputs(
 }
 
 hd_core::MeshBlock make_start_stage(
-    const hd_core::MeshBlock& mesh, double time, const hd_user::UserHooks& hooks)
+    const hd_core::MeshBlock& mesh, double time, const hd_user::UserHooks& hooks, bool active_thermodynamics_updated)
 {
     auto start = mesh;
     boundary::FillBoundary(start, time, hooks);
-    hd_microphysics::refresh_thermodynamics(start);
+    if (active_thermodynamics_updated)
+    {
+        for (std::size_t flat = 0; flat < start.cells.size(); ++flat)
+        {
+            if (!start.is_active(flat))
+                hd_microphysics::refresh_thermodynamics(start.cells[flat]);
+        }
+    }
+    else
+    {
+        hd_microphysics::refresh_thermodynamics(start);
+    }
     return start;
 }
 
@@ -118,7 +129,8 @@ public:
         const hydro::RiemannSolver& solver, const hd_source::SourceList& sources,
         const config::SimulationConfig& cfg, const hd_user::UserHooks& hooks,
         double cfl, hydro::StarPressureCache* star_pressure_cache,
-        hydro::Reconstructor method, hydro::Limiter limiter);
+        hydro::Reconstructor method, hydro::Limiter limiter,
+        bool active_thermodynamics_updated);
 
     double run();
 
@@ -248,7 +260,8 @@ LTSRK2Step::LTSRK2Step(
     const hydro::RiemannSolver& solver, const hd_source::SourceList& sources,
     const config::SimulationConfig& cfg, const hd_user::UserHooks& hooks,
     double cfl, hydro::StarPressureCache* star_pressure_cache,
-    hydro::Reconstructor method, hydro::Limiter limiter)
+    hydro::Reconstructor method, hydro::Limiter limiter,
+    bool activate_thermodyanmics_updated)
     : mesh_(mesh), solver_(solver), sources_(sources), cfg_(cfg), hooks_(hooks),
       star_pressure_cache_(star_pressure_cache), time_(time), dt_limit_(dt_limit), cfl_(cfl),
       method_(method), limiter_(limiter),
@@ -256,7 +269,7 @@ LTSRK2Step::LTSRK2Step(
       independent_face_count_(static_cast<int>(mesh.face_info.size())),
       max_depth_(cfg.lts_max_levels - 1),
       level_buffer_(method_ == hydro::Reconstructor::PCM ? 1 : 2),
-      start_(make_start_stage(mesh, time, hooks)), state_(mesh), view_(mesh),
+      start_(make_start_stage(mesh, time, hooks,activate_thermodyanmics_updated)), state_(mesh), view_(mesh),
       flux_(independent_face_count_),
       first_flux_(independent_face_count_),
       transport_rate_(independent_face_count_),
@@ -350,7 +363,14 @@ void LTSRK2Step::solve_faces(
     const hd_core::MeshBlock& stage, const std::vector<int>& faces, double stage_time)
 {
     // 将指定面重构到同一阶段时刻，再求数值通量和 CFL 波速。
-    reconstruction_.reset(stage, method_, limiter_, cfg_.limiter_beta);
+
+    const auto model = hd_microphysics::eos_type;
+    const bool reuse_stage_thermo = hd_microphysics::saha_enabled &&
+        (model == hd_microphysics::Equation_of_State::Ionized ||
+        model == hd_microphysics::Equation_of_State::Ionized_Radiative);
+
+    reconstruction_.reset(stage, method_, limiter_, cfg_.limiter_beta,
+                        reuse_stage_thermo);
     for (int face : faces)
     {
         const auto& info = mesh_.face_info[face];
@@ -1085,13 +1105,14 @@ double advance_lts_rk2(
     hydro::SpatialScheme spatial_scheme, const hydro::RiemannSolver& solver,
     const hd_source::SourceList& sources, const config::SimulationConfig& cfg,
     const hd_user::UserHooks& hooks, double cfl,
-    hydro::StarPressureCache* star_pressure_cache)
+    hydro::StarPressureCache* star_pressure_cache,
+    bool active_thermodynamics_updated)
 {
     const auto options = validate_lts_rk2_inputs(
         mesh, time, dt_limit, spatial_scheme, cfg, cfl);
 
     LTSRK2Step step(mesh, time, dt_limit, solver, sources, cfg, hooks, cfl,
-                    star_pressure_cache, options.method, options.limiter);
+                    star_pressure_cache, options.method, options.limiter,active_thermodynamics_updated);
     return step.run();
 }
 }

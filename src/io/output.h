@@ -33,6 +33,7 @@ namespace io
         const hd_user::UserHooks& hooks,
         std::size_t step,
         double time,
-        double dt
+        double dt,
+        bool thermodynamics_updated = false
     );
 }

@@ -159,7 +159,7 @@ void spherical_energy_balance(double inner_radius, hd_source::SphericalGravityPa
     CHECK(near(gas_change + potential_change, expected, 2e-12));
 }
 
-void closed_spherical_steps(hd_time::TimeIntegrator method, const char* name,
+void closed_spherical_steps(const char* integrator, const char* name,
                             const hydro::RiemannSolver& solver, bool nonuniform)
 {
     using namespace hd_core;
@@ -186,8 +186,8 @@ void closed_spherical_steps(hd_time::TimeIntegrator method, const char* name,
     cfg.gravity_type = 1;
     cfg.spherical_gravity_enabled = cfg.spherical_self_gravity_enabled = true;
     cfg.spherical_central_mass = 2.5;
-    cfg.time_integrator = method == hd_time::TimeIntegrator::RK2 ? "rk2"
-        : method == hd_time::TimeIntegrator::LTSEuler ? "lts_euler" : "euler";
+    cfg.time_integrator = integrator;
+    const auto method = hd_time::parse_time_integrator(cfg.time_integrator);
     cfg.lts_max_levels = 5;
     const auto sources = hd_source::make_sources(cfg, mesh, {});
     const auto initial = mesh;
@@ -328,10 +328,10 @@ void gravity_selection()
         cfg.gravity_type = 0;
         CHECK(!hd_source::make_sources(cfg, mesh, {})[0].stage_update);
         cfg.gravity_type = 1;
-        if (std::string(method) == "rk2" || std::string(method) == "lts_euler")
-            CHECK(hd_source::make_sources(cfg, mesh, {})[0].stage_update);
-        else
+        if (cfg.time_integrator == "implicit")
             expect_throw<std::invalid_argument>([&] { hd_source::make_sources(cfg, mesh, {}); });
+        else
+            CHECK(hd_source::make_sources(cfg, mesh, {})[0].stage_update);
     }
     cfg.time_integrator = "Euler";
     CHECK(hd_source::make_sources(cfg, mesh, {})[0].stage_update);
@@ -387,8 +387,7 @@ int main()
             spherical_energy_balance(0.0, {0.0, true}, false);
             spherical_energy_balance(0.4, {2.5, true}, false);
             spherical_energy_balance(0.4, {2.5, true}, true);
-            for (auto method : {hd_time::TimeIntegrator::Euler, hd_time::TimeIntegrator::RK2,
-                                hd_time::TimeIntegrator::LTSEuler})
+            for (const char* method : {"euler", "rk2", "lts_euler", "lts_rk2"})
                 for (bool nonuniform : {false, true})
                 {
                     closed_spherical_steps(method, "HLL", hydro::HLLSolver{}, nonuniform);

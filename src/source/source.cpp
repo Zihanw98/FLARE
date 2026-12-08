@@ -3,6 +3,7 @@
  * @brief Physical source terms.
  */
 #include "source.h"
+#include "microphysics/eos/eos.h"
 #include "user/user_api.h"
 #include "utils.h"
 
@@ -43,7 +44,7 @@ namespace hd_source
             && !utils::iequals(cfg.time_integrator, "rk2")
             && !utils::iequals(cfg.time_integrator, "lts_euler")
             && !utils::iequals(cfg.time_integrator, "lts_rk2"))
-            throw std::invalid_argument("gravity_type=1 requires time_integrator=euler, rk2 or lts_euler");
+            throw std::invalid_argument("gravity_type=1 requires time_integrator=euler, rk2, lts_euler or lts_rk2");
         SourceList sources;
         if(cfg.constant_gravity_enabled)
         {
@@ -53,7 +54,13 @@ namespace hd_source
         }
         if(mesh.geometry != hd_core::Geometry::Cartesian)
         {
-            sources.push_back(make_geometric_source());
+            const auto model = hd_microphysics::eos_type;
+            const bool reuse_pressure =
+                utils::iequals(cfg.time_integrator, "lts_rk2") &&
+                hd_microphysics::saha_enabled &&
+                (model == hd_microphysics::Equation_of_State::Ionized ||
+                 model == hd_microphysics::Equation_of_State::Ionized_Radiative);
+            sources.push_back(make_geometric_source(reuse_pressure));
         }
         if (cfg.constant_heating_enabled)
         {

@@ -82,7 +82,7 @@ namespace hydro
     }
 
     void ReconstructionCache::reset(const hd_core::MeshBlock& mesh,
-        Reconstructor method, Limiter limiter, double beta)
+        Reconstructor method, Limiter limiter, double beta, bool thermodynamics_updated)
     {
         if (method != Reconstructor::PCM && method != Reconstructor::PLM
             && method != Reconstructor::PLM_corrected)
@@ -91,6 +91,7 @@ namespace hydro
         method_ = method;
         limiter_ = limiter;
         beta_ = beta;
+        thermodynamics_updated_ = thermodynamics_updated;
         primitives_.resize(mesh.cells.size());
         primitive_epoch_.resize(mesh.cells.size(), 0);
         if (++epoch_ == 0)
@@ -127,7 +128,9 @@ namespace hydro
         if (primitive_epoch_[cell_flat] != epoch_)
         {
             const auto& cell = mesh_->cells[cell_flat];
-            primitives_[cell_flat] = cell.Get_Primitives();
+            primitives_[cell_flat] = thermodynamics_updated_
+                ? cell.Get_Primitives_From_Updated_State()
+                : cell.Get_Primitives();
             primitive_epoch_[cell_flat] = epoch_;
         }
         return primitives_[cell_flat];

@@ -130,8 +130,8 @@ namespace hd_source
     /** @brief Create a heating source owning one finite nonnegative specific heating rate. */
     SourceTerm make_constant_heating(double heating_rate);
 
-    /** @brief Create a geometric source using the mesh passed at each evaluation. */
-    SourceTerm make_geometric_source();
+    /** @brief Set thermodynamics_updated when active cells have current EoS states at every evaluation. */
+    SourceTerm make_geometric_source(bool thermodynamics_updated = false);
 
     SourceTerm make_spherical_self_gravity(SphericalGravityParams params);
     // Built-in source implementations; factories adapt them to SourceFunction.
@@ -159,7 +159,8 @@ namespace hd_source
         double time,
         const config::SimulationConfig& cfg,
         std::vector<hd_core::Conserved>& rhs,
-        double& dt_limit
+        double& dt_limit,
+        bool thermodynamics_updated = false
     );
     void spherical_self_gravity(
         const hd_core::MeshBlock& mesh,

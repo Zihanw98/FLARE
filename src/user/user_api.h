@@ -52,6 +52,14 @@ namespace hd_user
         const hd_core::MeshBlock& mesh,
         std::vector<hd_source::SourceTerm>& sources
     );
+    /** @brief Applied problem-specific custom function after every step of the main loop finished */
+    using MainLoopStepFunc = void (*)(
+        hd_core::MeshBlock&,
+        const config::SimulationConfig&,
+        double current_time_physical,
+        int current_timestep,
+        double dt_last
+    );
     /** @brief Problem callbacks; initialization is required and other hooks are optional. */
     struct UserHooks
     {
@@ -60,6 +68,7 @@ namespace hd_user
         UserOutput useroutput = nullptr;
         RegisterSources register_sources = nullptr;
         UnitInitializer initialize_units = nullptr;
+        MainLoopStepFunc mainloopstep_funcs = nullptr;
     };
     // void register_sources(/* 配置、网格、sources */)
     // {

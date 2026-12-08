@@ -33,7 +33,7 @@ namespace hydro
         ReconstructionCache& operator=(const ReconstructionCache&) = delete;
         /** Rebind a new immutable stage while retaining allocation capacity. */
         void reset(const hd_core::MeshBlock& mesh, Reconstructor method,
-                   Limiter limiter, double beta);
+                   Limiter limiter, double beta, bool thermodynamics_updated = false);
         std::pair<hd_core::Primitives, hd_core::Primitives> face(
             int direction, const hd_core::Index& right_index);
     private:
@@ -44,6 +44,7 @@ namespace hydro
         Reconstructor method_;
         Limiter limiter_;
         double beta_;
+        bool thermodynamics_updated_ = false;
         std::vector<hd_core::Primitives> primitives_;
         std::vector<std::uint64_t> primitive_epoch_;
         // Both faces of a cell reuse its hydro and mass-fraction slopes in this direction.
@@ -87,6 +88,7 @@ namespace hydro
      * @note Needs the adjacent left and right cells; does not use limiter settings.
      * @throws std::out_of_range If an adjacent cell is outside mesh storage.
      */
+    
     std::pair<hd_core::Primitives,hd_core::Primitives> Reconstruct_PCM(const hd_core::MeshBlock& mesh, int direction, const hd_core::Index& right_index, const Limiter& limiter,double limiter_beta=1.5);
     /**
      * @brief Reconstruct primitive states with limited piecewise-linear slopes.

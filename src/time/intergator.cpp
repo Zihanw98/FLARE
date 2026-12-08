@@ -141,7 +141,8 @@ namespace hd_time
         double cfl,
         double& dt_next,
         hydro::StarPressureCache* star_pressure_cache,
-        hd_implicit::Integrator* implicit_workspace
+        hd_implicit::Integrator* implicit_workspace,
+        bool active_thermodynamics_updated
     )
     {
         performance::Scope timer(performance::Section::Advance);
@@ -162,7 +163,7 @@ namespace hd_time
                 break; // LTS commits only after the synchronized boundary fill.
             case TimeIntegrator::LTSRK2:
                 dt = advance_lts_rk2(mesh, time, dt_limit, spatial_scheme, solver,
-                                     source_list, cfg, hooks, cfl, star_pressure_cache);
+                                     source_list, cfg, hooks, cfl, star_pressure_cache,active_thermodynamics_updated);
                 dt_next = std::numeric_limits<double>::infinity();
                 break;
             case TimeIntegrator::Implicit:
@@ -180,11 +181,11 @@ namespace hd_time
         for (std::size_t flat = 0; flat < mesh.cells.size(); ++flat)
         {
             auto& cell = mesh.cells[flat];
-
+            const bool active = mesh.is_active(flat);
             if constexpr (hd_core::NCOMP > 0)
             {
                 // Check only active-cell composition; ghosts still need thermodynamic updates.
-                if (mesh.is_active(flat))
+                if (active)
                 {
                     try
                     {
@@ -197,8 +198,10 @@ namespace hd_time
                     }
                 }
             }
-
-            hd_microphysics::refresh_thermodynamics(cell);
+            if(integrator!=TimeIntegrator::LTSRK2 || !active)
+            {
+                hd_microphysics::refresh_thermodynamics(cell);
+            }
         }
         return dt;
     }

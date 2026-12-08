@@ -2,9 +2,15 @@
 #include "utils/performance.h"
 namespace hd_source
 {
-    SourceTerm make_geometric_source()
+    SourceTerm make_geometric_source(bool thermodynamics_updated)
     {
-        return {"geometric", SourceKind::General, geometric_source, true};
+        auto source = [thermodynamics_updated](
+            const hd_core::MeshBlock& mesh, double time, const config::SimulationConfig& cfg,
+            std::vector<hd_core::Conserved>& rhs, double& dt_limit)
+        {
+            geometric_source(mesh, time, cfg, rhs, dt_limit, thermodynamics_updated);
+        };
+        return {"geometric", SourceKind::General, source, true};
     }
 
     void geometric_source(
@@ -12,7 +18,8 @@ namespace hd_source
         double /*time*/,
         const config::SimulationConfig& /*cfg*/,
         std::vector<hd_core::Conserved>& rhs,
-        double& /*dt_limit*/
+        double& /*dt_limit*/,
+        bool thermodynamics_updated
     )
     {
         performance::Scope timer(performance::Section::Geometry);
@@ -38,8 +45,9 @@ namespace hd_source
                     if (!is_active)
                         continue;  
                     const auto& cell = mesh.cells[flat];
-                    const auto W = cell.Get_Primitives();
-                    const double p = W[hd_core::PRE];
+                    const double p = thermodynamics_updated
+                        ? cell.Get_Pressure_From_Updated_State()
+                        : cell.Get_Primitives()[hd_core::PRE];
                     
                     
                     auto index_right = index;
