@@ -61,6 +61,14 @@ namespace hd_source
         std::vector<hd_core::Conserved>& delta_U
     )>;
 
+    using SelectedSourceFunction = std::function<void(
+        const hd_core::MeshBlock& mesh,
+        double time,
+        const config::SimulationConfig& cfg,
+        std::vector<hd_core::Conserved>& rhs,
+        double& dt_limit,
+        const std::vector<std::size_t>& selected_cells
+    )>;
     /** @brief Physical categories used to label registered sources. */
     enum class SourceKind
     {
@@ -79,6 +87,7 @@ namespace hd_source
         bool supplies_internal_energy = false; // legacy callbacks: derive thermal rate from E,m,rho
         TransportFunction transport_flux{}; // Only used when kind == Transport.
         StageUpdateFunction stage_update{};
+        SelectedSourceFunction func_selected{};
     };
 
     /** @brief Ordered collection of source terms evaluated for each RHS. */
