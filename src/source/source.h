@@ -169,15 +169,20 @@ namespace hd_source
         const config::SimulationConfig& cfg,
         std::vector<hd_core::Conserved>& rhs,
         double& dt_limit,
-        bool thermodynamics_updated = false
+        bool thermodynamics_updated = false,
+        const std::vector<std::size_t>* selected_cells = nullptr
     );
+    /** @brief Add spherical gravity using enclosed mass from the full active mesh.
+     * @note selected_cells contains active storage indices; nullptr updates all active cells.
+     */
     void spherical_self_gravity(
         const hd_core::MeshBlock& mesh,
         double time,
         const config::SimulationConfig& /*cfg*/,
         const SphericalGravityParams& params,
         std::vector<hd_core::Conserved>& rhs,
-        double& dt_limit
+        double& dt_limit,
+        const std::vector<std::size_t>* selected_cells = nullptr
     );
     /**
      * @brief Add rho * heating_rate to active-cell energy rates.

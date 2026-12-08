@@ -106,6 +106,49 @@ void constant_face_work(bool spherical)
     }
 }
 
+void selected_spherical_gravity()
+{
+    using namespace hd_core;
+    auto mesh = make_mesh();
+    mesh.geometry = Geometry::Spherical;
+    mesh.build_geometry();
+    const auto term = hd_source::make_spherical_self_gravity({2.5, true});
+    CHECK(term.func_selected);
+    const auto outer = mesh.active_to_storage.back();
+    const std::vector<std::size_t> selected{outer};
+    std::vector<Conserved> initial(mesh.cells.size());
+    for (auto& rate : initial) rate.data.fill(1.0);
+    auto full = initial;
+    auto local = initial;
+    double limit = 0.125;
+    term.func(mesh, 0.0, {}, full, limit);
+    term.func_selected(mesh, 0.0, {}, local, limit, selected);
+    CHECK(limit == 0.125);
+    for (std::size_t flat = 0; flat < mesh.cells.size(); ++flat)
+        CHECK(local[flat].data == (flat == outer ? full[flat].data : initial[flat].data));
+
+    auto empty = initial;
+    term.func_selected(mesh, 0.0, {}, empty, limit, {});
+    for (std::size_t flat = 0; flat < mesh.cells.size(); ++flat)
+        CHECK(empty[flat].data == initial[flat].data);
+
+    // An unselected inner shell must still contribute to the selected shell's force.
+    const auto inner = mesh.active_to_storage.front();
+    const double added_density = 0.75;
+    mesh.cells[inner].U[RHO] += added_density;
+    auto changed = initial;
+    term.func_selected(mesh, 0.0, {}, changed, limit, selected);
+    const auto [left, right] = mesh.cell_face_pos(0, mesh.coordinates(outer));
+    const double extra_acceleration = -3.0 * physcon::G
+        * added_density * mesh.volume_cell[inner]
+        / (left*left + left*right + right*right);
+    CHECK(near(changed[outer][MOMDEN(0)] - local[outer][MOMDEN(0)],
+               mesh.cells[outer].U[RHO] * extra_acceleration));
+    CHECK(near(changed[outer][ENERGY] - local[outer][ENERGY],
+               mesh.cells[outer].U[MOMDEN(0)] * extra_acceleration));
+    CHECK(limit == 0.125);
+}
+
 // Independent binding-energy integral -G int M(<r) dm/r. For piecewise-constant
 // density its integrand is a quartic polynomial, integrated exactly by this Gauss rule.
 long double binding_energy(const hd_core::MeshBlock& mesh, hd_source::SphericalGravityParams gravity)
@@ -251,6 +294,18 @@ void heating_tests()
     for (std::size_t flat = 0; flat < rhs.size(); ++flat)
         for (int k = 0; k < hd_core::NVAR; ++k)
             CHECK(near(rhs[flat][k], 7.0 + (active[flat] && (k == hd_core::ENERGY || k == hd_core::INTERNAL_ENERGY) ? 10.0 : 0.0)));
+
+    // The cold cell limits heating even when only a different cell is selected.
+    CHECK(sources[0].func_selected);
+    const auto selected = mesh.active_to_storage.back();
+    CHECK(selected != cold);
+    std::vector<hd_core::Conserved> selected_rhs(mesh.cells.size());
+    for (auto& value : selected_rhs) value.data.fill(7.0);
+    double selected_limit = std::numeric_limits<double>::infinity();
+    sources[0].func_selected(mesh, 0.0, cfg, selected_rhs, selected_limit, {selected});
+    CHECK(near(selected_limit, 0.01));
+    CHECK(selected_rhs[selected].data == rhs[selected].data);
+
     limit = 0.001;
     sources[0].func(mesh, 0.0, cfg, rhs, limit);
     CHECK(limit == 0.001); // Never loosen a tighter existing bound.
@@ -383,6 +438,7 @@ int main()
             constant_face_work(true);
             const double original_G = physcon::G;
             physcon::G = 1.0;
+            selected_spherical_gravity();
             spherical_energy_balance(0.0, {2.5, false}, false);
             spherical_energy_balance(0.0, {0.0, true}, false);
             spherical_energy_balance(0.4, {2.5, true}, false);

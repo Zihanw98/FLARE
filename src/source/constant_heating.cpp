@@ -31,12 +31,21 @@ namespace hd_source
     {
         if (!std::isfinite(heating_rate) || heating_rate < 0.0)
             throw std::invalid_argument("heating_rate must be finite and nonnegative");
-        return {"constant_heating", SourceKind::Thermal,
+        SourceTerm term{"constant_heating", SourceKind::Thermal,
             [heating_rate](const hd_core::MeshBlock& mesh, double time,
                            const config::SimulationConfig& cfg,
                            std::vector<hd_core::Conserved>& rhs, double& dt_limit) {
                 constant_heating(mesh, time, cfg, heating_rate, rhs, dt_limit);
             }, true};
+        term.func_selected =
+            [heating_rate](const hd_core::MeshBlock& mesh, double time,
+                           const config::SimulationConfig& cfg,
+                           std::vector<hd_core::Conserved>& rhs, double& dt_limit,
+                           const std::vector<std::size_t>& /*selected_cells*/) {
+                // Only U is read; preserve the global heating timestep bound.
+                constant_heating(mesh, time, cfg, heating_rate, rhs, dt_limit);
+            };
+        return term;
     }
 
     void constant_heating(

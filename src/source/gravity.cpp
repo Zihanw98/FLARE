@@ -56,7 +56,7 @@ namespace hd_source
 
     SourceTerm make_constant_gravity(ConstantGravityParams params)
     {
-        return {"constant_gravity", SourceKind::Force,
+        SourceTerm term{"constant_gravity", SourceKind::Force,
             [params](const hd_core::MeshBlock& mesh, double time,
                      const config::SimulationConfig& cfg,
                      std::vector<hd_core::Conserved>& rhs, double& dt_limit) {
@@ -66,6 +66,16 @@ namespace hd_source
                      const auto& weights, const FaceMass& mass, double dt, const auto&, auto& delta) {
                 constant_gravity_work(params, initial, stages, weights, mass, dt, delta);
             }};
+        term.func_selected =
+        [params](const hd_core::MeshBlock& mesh, double time,
+                 const config::SimulationConfig& cfg,
+                 std::vector<hd_core::Conserved>& rhs,
+                 double& dt_limit,
+                 const std::vector<std::size_t>& /*selected_cells*/)
+        {
+            constant_gravity(mesh, time, cfg, params, rhs, dt_limit);
+        };
+        return term;
     }
 
     void constant_gravity(
@@ -172,7 +182,7 @@ namespace hd_source
 
     SourceTerm make_spherical_self_gravity(SphericalGravityParams params)
     {
-        return {"spherical_gravity", SourceKind::Force,
+        SourceTerm term{"spherical_gravity", SourceKind::Force,
             [params](const MeshBlock& mesh, double time, const config::SimulationConfig& cfg,
                      std::vector<Conserved>& rhs, double& dt_limit) {
                 spherical_self_gravity(mesh, time, cfg, params, rhs, dt_limit);
@@ -181,14 +191,24 @@ namespace hd_source
                      const auto& weights, const FaceMass& mass, double dt, const auto&, auto& delta) {
                 spherical_gravity_work(params, initial, candidate, stages, weights, mass, dt, delta);
             }};
+        term.func_selected =
+            [params](const MeshBlock& mesh, double time, const config::SimulationConfig& cfg,
+                     std::vector<Conserved>& rhs, double& dt_limit,
+                     const std::vector<std::size_t>& selected_cells) {
+                spherical_self_gravity(mesh, time, cfg, params, rhs, dt_limit, &selected_cells);
+            };
+        return term;
     }
     void spherical_self_gravity(
         const MeshBlock& mesh, double /*time*/, const config::SimulationConfig& /*cfg*/,
-        const SphericalGravityParams& params, std::vector<Conserved>& rhs, double& /*dt_limit*/)
+        const SphericalGravityParams& params, std::vector<Conserved>& rhs, double& /*dt_limit*/,
+        const std::vector<std::size_t>* selected_cells)
     {
         performance::Scope timer(performance::Section::Gravity);
+        // Enclosed mass still depends on predicted densities outside the selection.
         const auto shell_g = shell_accelerations(mesh, params);
-        for (const auto flat : mesh.active_to_storage)
+        const auto& cells = selected_cells ? *selected_cells : mesh.active_to_storage;
+        for (const auto flat : cells)
         {
             const int ir = mesh.coordinates_active(flat)[0];
             const double g = shell_g[ir];
