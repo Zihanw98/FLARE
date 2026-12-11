@@ -14,6 +14,8 @@ namespace hd_microphysics
         std::vector<int> indices;
     };
     std::vector<IsotopeGroup> build_isotope_groups(const hd_microphysics::SpeciesTable& table);
+    // Cache only active-table topology; detect table reinitialization before reuse.
+    const std::vector<IsotopeGroup>& active_isotope_groups();
     // Solve ionization equilibrium at the cell's current density and temperature.
     // If the temperature is unknown, the caller supplies a trial temperature.
     // The EOS then evaluates the internal energy density and pressure from the

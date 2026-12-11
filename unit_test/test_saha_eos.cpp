@@ -23,6 +23,67 @@ namespace
 using namespace hd_core;
 using namespace hd_microphysics;
 
+void isotope_group_cache(const config::SimulationConfig& original,
+                         const std::filesystem::path& directory)
+{
+    const auto same_groups = [](const auto& actual, const auto& expected) {
+        CHECK(actual.size() == expected.size());
+        for (std::size_t a = 0; a < expected.size(); ++a)
+        {
+            CHECK(actual[a].Z == expected[a].Z);
+            CHECK(actual[a].A == expected[a].A);
+            CHECK(actual[a].indices == expected[a].indices);
+        }
+    };
+    const auto check_cache = [&] {
+        const auto expected = build_isotope_groups(species_table);
+        const auto& cached = active_isotope_groups();
+        same_groups(cached, expected);
+        const auto* storage = cached.data();
+        CHECK(active_isotope_groups().data() == storage);
+    };
+    check_cache();
+
+    auto cfg = original;
+    cfg.composition_activate_file = (directory / "cache_active.txt").string();
+    // Each selection has the same NCOMP: a size-only cache key would miss it.
+    std::vector<std::string> selections;
+    if constexpr (NCOMP == 2)
+        selections = {"h1 -1 0\n", "he3 0 1\n", "he4 0 1\n"};
+    else if constexpr (NCOMP == 3)
+        selections = {"he3 0 2\n", "he4 0 2\n", "he3 0 1\nhe4 0 0\n"};
+    else if constexpr (NCOMP == 6)
+        selections = {"he3 0 2\nhe4 0 2\n", "he4 0 2\nhe3 0 2\n",
+                      "h1 0 1\nhe3 0 1\nhe4 0 1\n"};
+    for (const auto& selection : selections)
+    {
+        std::ofstream(cfg.composition_activate_file) << selection;
+        initialize_species_table(cfg);
+        check_cache();
+    }
+
+    // Invalid replacement tables must throw on every call and preserve the cache.
+    const auto& previous_cache = active_isotope_groups();
+    const auto previous = previous_cache;
+    {
+        std::ofstream out(cfg.composition_activate_file);
+        for (int k = 0; k < NCOMP; ++k) out << "h1 0 0\n";
+    }
+    initialize_species_table(cfg);
+    for (int attempt = 0; attempt < 2; ++attempt)
+    {
+        expect_throw<std::runtime_error>([] { active_isotope_groups(); });
+        same_groups(previous_cache, previous);
+    }
+
+    // Restore the last valid table, then the original H/He fixture for EoS tests.
+    std::ofstream(cfg.composition_activate_file) << selections.back();
+    initialize_species_table(cfg);
+    same_groups(active_isotope_groups(), previous);
+    initialize_species_table(original);
+    check_cache();
+}
+
 void relative(double a, double b, double tolerance)
 {
     CHECK(std::isfinite(a) && std::isfinite(b));
@@ -227,7 +288,16 @@ void conversion_and_flux_switches()
         CHECK(context.U.data == frozen_u.data);
         for (int k = 0; k < NCOMP; ++k) CHECK(context.U[COMP(k)] == frozen.U[COMP(k)]);
         context.Set_Conserved_From_Primitives(w, model);
-        CHECK(context.U.data == equilibrium_u.data);
+        // Different cached T/Ye guesses can follow different bisection paths.
+        // Thermodynamic results agree to EoS accuracy; mechanical inputs stay exact.
+        for (int k = 0; k < NVAR; ++k)
+            CHECK(std::abs(context.U[k] - equilibrium_u[k]) <=
+                1e-6 * std::max(std::abs(equilibrium_u[k]), frozen.U[RHO] * 1e-12));
+        CHECK(context.U[RHO] == equilibrium_u[RHO]);
+        for (int d = 0; d < NDIM; ++d)
+            CHECK(context.U[MOMDEN(d)] == equilibrium_u[MOMDEN(d)]);
+        for (int k = 0; k < NUSER; ++k)
+            CHECK(context.U[CONUSR(k)] == equilibrium_u[CONUSR(k)]);
         const int hi = species_table.find_species_from_available_table_index(1, 1, 0);
         CHECK(context.U[COMP(hi)] > 0.01 * context.U[RHO]);
 
@@ -261,6 +331,113 @@ void conversion_and_flux_switches()
         CHECK(off.data == on.data && w_off.data == w_on.data);
     }
     eos_type = Equation_of_State::IdealGas_Default;
+}
+
+void warm_start_guesses()
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double infinity = std::numeric_limits<double>::infinity();
+    const double tiny = std::numeric_limits<double>::denorm_min();
+    int cases = 0;
+    for (auto model : {Equation_of_State::Ionized, Equation_of_State::Ionized_Radiative})
+    for (double temperature : {300.0, 1e4, 1e6})
+    {
+        eos_type = model;
+        saha_enabled = true;
+        auto target = initial(1e-10, temperature, 5.0/3.0);
+        double p = 0.0;
+        evaluate_eos(target, EoSInput::RhoT, model, p);
+
+        // Invalid, extreme, nearby and already converged electron guesses.
+        for (double guess : {nan, infinity, -infinity, -1.0, 0.0, tiny,
+                             1e-100, 1e100, 0.999 * target.Y_e_free,
+                             1.001 * target.Y_e_free, target.Y_e_free})
+        {
+            auto cell = target;
+            cell.Y_e_free = guess;
+            solve_saha(cell);
+            relative(cell.Y_e_free, target.Y_e_free, 3e-8);
+            invariants(target, cell);
+            CHECK(cell.temperature == target.temperature);
+            CHECK(cell.U[ENERGY] == target.U[ENERGY]);
+            CHECK(cell.U[INTERNAL_ENERGY] == target.U[INTERNAL_ENERGY]);
+            ++cases;
+        }
+
+        // Old temperature is a guess only for RhoP and RhoE.
+        for (double guess : {nan, infinity, -infinity, -1.0, 0.0, tiny,
+                             1e-100, 1e100, 0.999 * temperature,
+                             1.001 * temperature, temperature})
+        for (auto input : {EoSInput::RhoP, EoSInput::RhoE})
+        {
+            auto cell = target;
+            cell.temperature = guess;
+            double pressure = p;
+            evaluate_eos(cell, input, model, pressure);
+            relative(cell.temperature, target.temperature, 3e-6);
+            invariants(target, cell);
+            relative(cell.Get_Pressure_From_Updated_State(model), p, 1.1e-6);
+            if (input == EoSInput::RhoP)
+            {
+                CHECK(pressure == p);
+                relative(cell.U[INTERNAL_ENERGY], target.U[INTERNAL_ENERGY], 1.1e-6);
+            }
+            else
+            {
+                CHECK(cell.U[ENERGY] == target.U[ENERGY]);
+                CHECK(cell.U[INTERNAL_ENERGY] == target.U[INTERNAL_ENERGY]);
+                const double radiation = model == Equation_of_State::Ionized_Radiative
+                    ? physcon::a_Rad * std::pow(cell.temperature, 4) : 0.0;
+                CHECK(cell.U.internal_energy() - ionization(cell) - radiation >= 0.0);
+                auto energy_check = cell;
+                double checked_pressure = 0.0;
+                evaluate_eos(energy_check, EoSInput::RhoT, model, checked_pressure);
+                relative(energy_check.U[INTERNAL_ENERGY], target.U.internal_energy(), 1.1e-6);
+            }
+            ++cases;
+        }
+    }
+    eos_type = Equation_of_State::IdealGas_Default;
+    std::cout << cases << " Saha/EoS warm-start guesses passed\n";
+}
+
+void warm_start_radiation_bound()
+{
+    const auto model = Equation_of_State::Ionized_Radiative;
+    saha_enabled = true;
+    auto target = initial(1e-10 / physcon::units.unit_density,
+                          1e7 / physcon::units.unit_temperature, 5.0/3.0);
+    double p = 0.0;
+    evaluate_eos(target, EoSInput::RhoT, model, p);
+    const double target_radiation = physcon::a_Rad * std::pow(target.temperature, 4);
+    CHECK(target.U.internal_energy() - ionization(target) - target_radiation > 0.0);
+
+    // Radiation dominance permits a small total-energy residual even at a
+    // temperature that consumes more than the available thermal energy.
+    // A lower warm guess exercises the upward bracket expansion.
+    for (double factor : {0.999, 0.5})
+    {
+        auto cell = target;
+        cell.temperature *= factor;
+        double pressure = p;
+        evaluate_eos(cell, EoSInput::RhoE, model, pressure);
+        invariants(target, cell);
+        CHECK(cell.U[ENERGY] == target.U[ENERGY]);
+        CHECK(cell.U[INTERNAL_ENERGY] == target.U[INTERNAL_ENERGY]);
+        const double radiation = physcon::a_Rad * std::pow(cell.temperature, 4);
+        const double thermal = cell.U.internal_energy() - ionization(cell) - radiation;
+        if (thermal < 0.0)
+            std::cerr << std::setprecision(17)
+                      << "radiation warm start: factor=" << factor
+                      << " T=" << cell.temperature << " thermal=" << thermal << '\n';
+        CHECK(thermal >= 0.0);
+        relative(cell.temperature, target.temperature, 3e-6);
+        auto energy_check = cell;
+        double checked_pressure = 0.0;
+        evaluate_eos(energy_check, EoSInput::RhoT, model, checked_pressure);
+        relative(energy_check.U[INTERNAL_ENERGY], target.U.internal_energy(), 1.1e-6);
+    }
+    std::cout << "Radiation-dominated warm-start thermal bounds passed\n";
 }
 
 void equilibrium_timesteps()
@@ -354,6 +531,7 @@ int main(int argc, char** argv)
         std::ofstream(cfg.composition_activate_file) << (NCOMP == 2 ? "h1 0 1\n" :
             NCOMP == 3 ? "h1 -1 1\n" : "h1 -1 1\nhe4 0 2\n");
         initialize_species_table(cfg);
+        isotope_group_cache(cfg, directory);
         saha_enabled = true;
         int cases = 0;
         for (auto model : {Equation_of_State::Ionized, Equation_of_State::Ionized_Radiative})
@@ -372,7 +550,10 @@ int main(int argc, char** argv)
         switches_and_dual_energy();
         conversion_and_flux_switches();
         equilibrium_timesteps();
+        warm_start_guesses();
         failures();
+        std::cout << cases << " cgs RhoT/RhoP/RhoE roundtrips passed\n";
+        warm_start_radiation_bound();
         physcon::units.init_unitsystem_MLT(1e30, 1e10, 1e4, 1e3);
         for (auto model : {Equation_of_State::Ionized, Equation_of_State::Ionized_Radiative})
         for (double temperature : {130.0, 300.0, 1e4, 1e8})
@@ -381,6 +562,7 @@ int main(int argc, char** argv)
                       temperature / physcon::units.unit_temperature, 5.0/3.0, model);
             ++cases;
         }
+        warm_start_radiation_bound();
         physcon::units.init_unitsystem_MLT(1.0, 1.0, 1.0, 1.0);
         std::cout << cases << " RhoT/RhoP/RhoE roundtrips passed\n";
     });

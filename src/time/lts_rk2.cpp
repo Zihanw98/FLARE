@@ -24,6 +24,8 @@
 #include <stdexcept>
 #include <array>
 #include <vector>
+#include "microphysics/composition/species.h"
+#include "physcon/constants.h"
 
 namespace hd_time
 {
@@ -870,13 +872,13 @@ bool LTSRK2Step::build_stage_view(int depth, double fraction, bool endpoint)
         if (!is_physical(cell.U)) return false;
     }
     boundary::FillBoundary(view_, time_ + fraction * macro_step_, hooks_);
+
     try
     {
         for (std::size_t flat = 0; flat < view_.cells.size(); ++flat)
         {
             const auto active = view_.storage_to_active[flat];
 
-            // Saha 路径：未预测的 active cell 可以复用已接受状态的缓存。
             if (saha_equilibrium &&
                 active != hd_core::MeshBlock::invalid_active_index)
             {
@@ -888,15 +890,79 @@ bool LTSRK2Step::build_stage_view(int depth, double fraction, bool endpoint)
                     continue;
             }
 
-            // 局部模式：本阶段不会读取其热力学量，则跳过刷新。
             if (local_thermodynamics_ && !thermo_needed_[flat])
                 continue;
 
-            hd_microphysics::refresh_thermodynamics(view_.cells[flat]);
+            auto& cell = view_.cells[flat];
+
+            if (cfg_.lts_saha_frozen_predictor &&
+                saha_equilibrium &&
+                cell.U[hd_core::RHO] > 0.0)
+            {
+                auto frozen = cell;
+                double pressure = 0.0;
+
+                try
+                {
+                    hd_microphysics::evaluate_eos(
+                        frozen,
+                        hd_microphysics::EoSInput::RhoE,
+                        hd_microphysics::eos_type,
+                        pressure,
+                        false);
+
+                    // 从内能密度中扣除电离能，得到气体热能与辐射能之和。
+                    double thermal = frozen.U.internal_energy();
+
+                    for (int k = 0; k < hd_core::NCOMP; ++k)
+                    {
+                        const auto& species =
+                            hd_microphysics::species_table.species_active[k];
+
+                        thermal -=
+                            frozen.U[hd_core::COMP(k)] /
+                            (species.A * physcon::m_u) *
+                            species.energy_eV * physcon::eV;
+                    }
+
+                    if (hd_microphysics::eos_type ==
+                        hd_microphysics::Equation_of_State::Ionized_Radiative)
+                    {
+                        thermal -=
+                            physcon::a_Rad * std::pow(frozen.temperature, 4);
+                    }
+
+                    if (!std::isfinite(thermal) || thermal < 0.0)
+                    {
+                        throw std::runtime_error(
+                            "Frozen Saha predictor has negative thermal energy");
+                    }
+
+                    // 冻结求解成功：提交副本，处理下一个单元。
+                    cell = frozen;
+                    continue;
+                }
+                catch (const std::invalid_argument&)
+                {
+                }
+                catch (const std::runtime_error&)
+                {
+                }
+            }
+
+            // 开关关闭、条件不满足或冻结失败，都走完整刷新。
+            hd_microphysics::refresh_thermodynamics(cell);
         }
     }
-    catch (const std::invalid_argument&) { return false; }
-    catch (const std::runtime_error&) { return false; }
+    catch (const std::invalid_argument&)
+    {
+        return false;
+    }
+    catch (const std::runtime_error&)
+    {
+        return false;
+    }
+
     return true;
 }
 

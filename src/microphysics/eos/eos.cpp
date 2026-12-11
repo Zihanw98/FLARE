@@ -163,7 +163,10 @@ void evaluate_eos(hd_core::Cell& cell, EoSInput input,
         hd_core::Cell work = base;
         auto evaluate_trial = [&](double temperature) -> ThermoResult
         {
+            const double previous_electrons = work.Y_e_free;
+
             work = base;
+            work.Y_e_free = previous_electrons;
             work.temperature = temperature;
             solve_saha(work);
 
@@ -197,7 +200,7 @@ void evaluate_eos(hd_core::Cell& cell, EoSInput input,
             {
                 target = base.U.internal_energy();
                 double minimum_ionization_energy = 0.0;
-                for (const auto& group : build_isotope_groups(species_table))
+                for (const auto& group : active_isotope_groups())
                 {
                     double isotope_density = 0.0;
                     double minimum_energy = species_table.species_active[group.indices.front()].energy_eV;
@@ -231,6 +234,7 @@ void evaluate_eos(hd_core::Cell& cell, EoSInput input,
             constexpr double tolerance = 1e-6;
             constexpr double x_tolerance = 1e-8;
             bool thermal_nonnegative = true;
+            
             auto residual = [&](double x) -> double
             {
                 result = evaluate_trial(std::exp(x));
@@ -249,71 +253,119 @@ void evaluate_eos(hd_core::Cell& cell, EoSInput input,
                 return r;
             };
 
-            double x_root = x_high;
-            const double r_high = residual(x_high);
-            bool converged = std::abs(r_high) <= tolerance && thermal_nonnegative;
-            if (r_high < -tolerance)
-                throw std::runtime_error("EoS Saha: invalid upper temperature bound");
-
-            double x_low = x_high;
-            double step = std::log(2.0);
-            bool bracketed = false;
-            for (int n = 0; !converged && n < 128; ++n)
+            const double x_bound = x_high;
+            double x_low =
+                std::isfinite(base.temperature) && base.temperature > 0.0
+                ? std::min(std::log(base.temperature), x_bound)
+                : x_bound;
+            double r_low;
+            try
             {
-                x_low = x_high - step;
-                if (x_low == x_high)
-                    throw std::runtime_error("EoS Saha: cannot bracket temperature within valid Saha range");
-                double r_low;
-                try
-                {
-                    r_low = residual(x_low);
-                }
-                catch (const std::runtime_error&)
-                {
-                    // A failed Saha trial is NOT a negative residual. Approach from
-                    // the valid upper state with a smaller step (e.g. at low-T underflow).
-                    step *= 0.5;
-                    continue;
-                }
-                if (std::abs(r_low) <= tolerance && thermal_nonnegative &&
-                    (r_low == 0.0 || step <= x_tolerance))
-                {
-                    x_root = x_low;
-                    converged = true;
-                    break;
-                }
-                if (r_low < 0.0)
-                {
-                    bracketed = true;
-                    break;
-                }
-                x_high = x_low;
+                r_low = residual(x_low);
             }
-            if (!converged && !bracketed)
-                throw std::runtime_error("EoS Saha: could not bracket temperature");
-
-            for (int n = 0; !converged && n < 100; ++n)
+            catch (const std::invalid_argument&)
             {
+                x_low = x_bound;
+                r_low = residual(x_low);
+            }
+            catch (const std::runtime_error&)
+            {
+                x_low = x_bound;
+                r_low = residual(x_low);
+            }
+            x_high = x_low;
+            double r_high = r_low;
+            bool converged = thermal_nonnegative && (r_low == 0.0 || x_high == x_bound && std::abs(r_high)<=tolerance);
+
+            double step = 0.001;
+            for(int i = 0; i< 128; i++)
+            {
+                if(converged || (r_low<=0.0 && r_high >=0.0))
+                {
+                    break;
+                }
+                if(r_low > 0.0)
+                {
+                    const double trial = x_low - step;
+                    if(trial == x_low)
+                    {
+                        throw std::runtime_error("EoS Saha: cannot bracket temperature");
+                    }
+                    double r;
+                    try
+                    {
+                         r = residual(trial);
+                    }
+                    catch (const std::invalid_argument&)
+                    {
+                        step *= 0.5;
+                        continue;
+                    }
+                    catch (const std::runtime_error&)
+                    {
+                        step *= 0.5;
+                        continue;
+                    }
+                    x_low = trial;
+                    r_low = r;
+                    if(r_low == 0.0 && thermal_nonnegative)
+                    {
+                        converged = true;
+                    }
+                    
+                }
+                else
+                {
+                    if(x_high == x_bound)
+                    {
+                        throw std::runtime_error("EoS Saha: invalid upper bound temperature");
+                    }
+                    x_high = std::min(x_high + step, x_bound);
+                    r_high = residual(x_high);
+
+                    if (thermal_nonnegative && (r_high == 0.0 || (x_high == x_bound && std::abs(r_high) <= tolerance)))
+                    {
+                        converged = true;
+                    }
+                }
+                step *= 2.0;
+            }
+            if (!converged && (r_low > 0.0 || r_high < 0.0))
+                throw std::runtime_error(
+                    "EoS Saha: could not bracket temperature");
+            for (int i = 0; i < 100; i++)
+            {
+                if(converged)
+                {
+                    break;
+                }
                 const double x_mid = x_low + 0.5 * (x_high - x_low);
                 const double r_mid = residual(x_mid);
-                // Ionization energy can dominate u: also resolve T, not just total u.
-                if (std::abs(r_mid) <= tolerance && thermal_nonnegative &&
-                    (r_mid == 0.0 || x_high - x_low <= x_tolerance))
+
+                if (std::abs(r_mid) <= tolerance &&
+                    thermal_nonnegative &&
+                    (r_mid == 0.0 ||
+                     x_high - x_low <= x_tolerance))
                 {
-                    x_root = x_mid;
                     converged = true;
                     break;
                 }
-                if (x_mid == x_low || x_mid == x_high) break;
-                if (r_mid >= 0.0) x_high = x_mid;
-                else x_low = x_mid;
-            }
-            if (!converged)
-                throw std::runtime_error("EoS Saha: temperature solve did not converge");
 
-            // The final work state must correspond to the accepted temperature.
-            result = evaluate_trial(std::exp(x_root));
+                if (x_mid == x_low || x_mid == x_high)
+                    break;
+
+                if (r_mid >= 0.0)
+                    x_high = x_mid;
+                else
+                    x_low = x_mid;
+            }
+
+            if (!converged)
+                throw std::runtime_error(
+                    "EoS Saha: temperature solve did not converge");
         }
+        //End public bisection part for rhoE and rhoP
+
 
         // Common commit: RhoT/RhoP set energy; RhoE retains both input energy slots.
         if (input != EoSInput::RhoE)

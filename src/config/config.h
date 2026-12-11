@@ -70,6 +70,7 @@ namespace config
 
         int integrator_retry_max = 20;
         int lts_max_levels = 2; ///< lts_euler/lts_rk2: 1..16 levels, adjacent steps differ by two.
+        bool lts_saha_frozen_predictor = false;
 
         std::string geometry = "Cartesian";
         bool spherical_gravity_enabled = false;

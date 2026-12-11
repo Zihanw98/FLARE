@@ -61,7 +61,7 @@ make -C unit_test -j4 TESTS="mesh facefield godunov" DIMENSIONS="2 3"
 | `state` | 原始量/守恒量转换、动能与压力、算术运算、真空、非法状态、各方向物理通量 |
 | `cell_conversion` | Cell 的 EoS 转换：副本隔离、Setter 保留 RhoP 热力学状态、失败时状态不变、双能量选择、全局/显式 EoS、真空；`HD_NCOMP=2` 时额外检查 H I/H II 混合物的全部四种 EoS 及组分模型构造函数的热力学状态 |
 | `eos` | RhoT/RhoP/RhoE 往返、热力学合法性、显式模型声速、真空；`HD_NCOMP=2` 时检查 Mixed/Ionized/辐射分支 |
-| `saha_eos` | `HD_NCOMP=2/3/6`：Saha 平衡的 RhoT/RhoP/RhoE 往返、低温/高温、H⁻、同位素守恒、双能量保持、配置开关、setter 的 allow_saha 透传、冻结组分的 Exact/HLL/物理通量、平衡 RK2/LTS RK2 步进、代码单位与失败回滚 |
+| `saha_eos` | `HD_NCOMP=2/3/6`：同位素分组缓存复用与物种表重建失效、Saha 平衡的 RhoT/RhoP/RhoE 往返、低温/高温、H⁻、同位素守恒、双能量保持、电子丰度/温度的无效与极端热启动猜测、不同猜测的平衡结果容差一致性、辐射占优时向上搜索的热能非负约束（含代码单位）、配置开关、setter 的 allow_saha 透传、冻结组分的 Exact/HLL/物理通量、平衡 RK2/LTS RK2 步进、代码单位与失败回滚 |
 | `exact_eos` | `HD_NCOMP=2`：辐射通量、gamma=4/3 解析参照、稀疏波/激波/真空、接触间断、电离能输运以及周期网格守恒 |
 | `nuclear` | Nuclear 热力学转换、声速和单位变换，HLL 与两种 exact 的公开通量接口，以及初始和生成真空的界面采样 |
 | `nuclear_wave` | Nuclear 单侧波函数的理想气体解析极限、跨核密度稀疏波与真空极限、独立 Hugoniot 激波状态、导数差分、弱激波及代码单位变换；Newton/二分星区求解的正压力区间、强膨胀回退和生成真空；转折压力两侧极短积分与单侧声速 |

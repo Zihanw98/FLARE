@@ -10,6 +10,7 @@
 #include <limits>
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 namespace hd_microphysics
 {
     std::vector<IsotopeGroup> build_isotope_groups(
@@ -47,6 +48,33 @@ namespace hd_microphysics
 
         return groups;
     }
+
+    const std::vector<IsotopeGroup>& active_isotope_groups()
+    {
+        static std::vector<std::tuple<int, int, int>> signature;
+        static std::vector<IsotopeGroup> groups;
+        const auto& active = species_table.species_active;
+
+        bool matches = signature.size() == active.size();
+        for (std::size_t k = 0; matches && k < active.size(); ++k)
+        {
+            matches = signature[k] ==
+                std::make_tuple(active[k].Z, active[k].A, active[k].charge);
+        }
+
+        if (!matches)
+        {
+            // Validate before replacing the cache.
+            auto updated = build_isotope_groups(species_table);
+            signature.clear();
+            for (const auto& species : active)
+                signature.emplace_back(species.Z, species.A, species.charge);
+            groups = std::move(updated);
+        }
+
+        return groups;
+    }
+
     void solve_saha(hd_core::Cell& cell)
     {
         if (!std::isfinite(cell.U[hd_core::RHO]) || cell.U[hd_core::RHO] <= 0.0 ||
@@ -57,7 +85,7 @@ namespace hd_microphysics
             throw std::logic_error("Saha requires an initialized active species table matching NCOMP");
         validate_cell_composition(cell);
 
-        const auto groups = build_isotope_groups(species_table);
+        const auto& groups = active_isotope_groups();
         std::vector<double> isotope_density(groups.size());
         std::vector<double> isotope_number_density(groups.size());
         std::vector<std::vector<double>> log_S(groups.size());
@@ -127,21 +155,20 @@ namespace hd_microphysics
         }
         else
         {
-            auto x_max = std::log(Y_e_max);
-            auto x_high = x_max;
-            auto x_step = 1.0;
-            const double x_min =
-                std::log(std::numeric_limits<double>::denorm_min());
+            const double x_max = std::log(Y_e_max);
+            const double x_min = std::log(std::numeric_limits<double>::denorm_min());
             const double tolerance = 1e-8;   // Logarithmic residual, used only at the physical upper bound.
             const double x_tolerance = 1e-8;
             const double log_zero = -std::numeric_limits<double>::infinity();
             // log(exp(a) + exp(b)); -inf represents a zero contribution.
+
             auto log_add = [log_zero](double a, double b) -> double
             {
                 if (a == log_zero) return b;
                 if (b == log_zero) return a;
                 return std::max(a, b) + std::log1p(std::exp(-std::abs(a-b)));
             };
+
             auto residual = [&](double x_trial) -> double
             {
                 double log_positive = log_zero;
@@ -194,72 +221,102 @@ namespace hd_microphysics
                     throw std::runtime_error("Saha produced a nonfinite logarithmic charge residual");
                 return r;
             };
-            const double r_high = residual(x_high);
-            if(r_high > tolerance)
+
+            double x_high = std::isfinite(cell.Y_e_free) && cell.Y_e_free >0.0 ? std::clamp(std::log(cell.Y_e_free), x_min, x_max) : x_max;
+            if(x_max - x_high <= x_tolerance)
             {
-                throw std::runtime_error("Saha: Wrong x_high");
+                x_high = x_max;
             }
-            if(std::abs(r_high) <= tolerance)
+            //avoid float error for initial convergence judging several lines below before iteration
+            auto r_high = residual(x_high);
+            double x_low = x_high;
+            double r_low = r_high;
+            double x_root = x_high;
+            bool converged = r_high == 0.0 || (x_high == x_max && std::abs(r_high) <= tolerance);
+            double step = 0.01;
+            for(int i = 0; i< 100; i++)
             {
-                evaluate_cell_density(work);
-                work.Y_e_free = std::exp(x_high);
-                work.n_e_free = work.n_baryon * work.Y_e_free;
-                work.mean_molecular_weight = 1.0 / (work.Y_Ion + work.Y_e_free);
-                cell = work;
-                return;
-            }
-            else
-            {
-                for(int i=1; i <= 100; i++)
+                if(converged || (r_low >= 0.0 && r_high<=0.0))
                 {
-                    auto x_low = std::max(x_high-x_step, x_min);
-                    auto r_low = residual(x_low);
-                    // The new residual has a different scale. Use its sign to
-                    // bracket the root, and the x interval to control accuracy.
-                    if(r_low >= 0.0)
-                    {
-                        for(int j=1; j<=200; j++)
-                        {
-                            auto x_mid = (x_low+x_high) / 2;
-                            auto r = residual(x_mid);
-                            if(x_high - x_low <= x_tolerance)
-                            {
-                                evaluate_cell_density(work);
-                                // Keep the solved value; the stored ionic charge
-                                // difference may have lost its electron digits.
-                                work.Y_e_free = std::exp(x_mid);
-                                work.n_e_free = work.n_baryon * work.Y_e_free;
-                                work.mean_molecular_weight = 1.0 / (work.Y_Ion + work.Y_e_free);
-                                cell = work;
-                                return;
-                            }
-                            else
-                            {
-                                if(r>0)         //root lies in (x_mid,x_high)
-                                {
-                                    x_low = x_mid;
-                                }
-                                else            //root lies in (x_low,x_mid)
-                                {
-                                    x_high = x_mid;
-                                }
-                            }
-                        }
-                        throw std::runtime_error("Saha Solve n_e: The range of root of logY_e founded, but can't find the exact root in iteration limits.");
-                    }
-                    else
-                    {
-                        if (x_low == x_min)
-                        {
-                            throw std::runtime_error(
-                                "Saha: Cannot bracket root within representable positive Y_e range");
-                        }
-                        x_step *= 2;
-                        x_high = x_low;
-                    }
+                    break;
                 }
-                throw std::runtime_error("Saha Solve n_e: Can't find the range of Y_e");
+                if(r_low < 0.0)
+                {
+                    //Decreasing the lower boundary x_low (r_low should be positive, and it's decreasing with the increase of x_low)
+                    if (x_low == x_min)
+                        throw std::runtime_error(
+                            "Saha: root below representable positive Ye range");
+                    x_low = std::max(x_low - step, x_min);
+                    r_low = residual(x_low);
+                        
+                }
+                else    //r_low >= 0.0, r_high >= 0.0
+                {
+                    if(x_high == x_max)
+                    {
+                        throw std::runtime_error(
+                            "Saha: invalid upper Ye bound");
+                    }
+                    x_high = std::min(x_high + step, x_max);
+                    r_high = residual(x_high);
+                }
+                if(r_low == 0.0)
+                {
+                    x_root = x_low;
+                    converged = true;
+                }
+                else if(r_high == 0.0 || (x_high == x_max && std::abs(r_high) <= tolerance))
+                {
+                    x_root = x_high;
+                    converged = true;
+                }
+                step *= 2.0;
+
             }
+            if (!converged && (r_low < 0.0 || r_high > 0.0))
+            {
+                throw std::runtime_error("Saha: could not bracket Ye");
+            }
+        
+            //now the range [x_low,x_high] should contain x_root, or x_root is founded(converged).
+            for(int i=0;i<200;i++)
+            {
+                if(converged)
+                {
+                    break;
+                }
+                const double x_mid = x_low + 0.5 * (x_high - x_low);
+                const double r_mid = residual(x_mid);
+                if(r_mid ==0 || x_high - x_low <= x_tolerance)
+                {
+                    x_root = x_mid;
+                    converged = true;
+                    break;
+                }
+                if (x_mid == x_low || x_mid == x_high)
+                    break;
+
+                if (r_mid > 0.0)
+                    x_low = x_mid;
+                else
+                    x_high = x_mid;
+            }
+            if (!converged)
+                throw std::runtime_error("Saha: Ye solve did not converge");
+
+            // Synchronize composition with the accepted root.
+            residual(x_root);
+            evaluate_cell_density(work);
+
+            // Keep solved electrons: ionic charge subtraction can lose
+            // accuracy when positive and negative charges nearly cancel.
+            work.Y_e_free = std::exp(x_root);
+            work.n_e_free = work.n_baryon * work.Y_e_free;
+            work.mean_molecular_weight =
+                1.0 / (work.Y_Ion + work.Y_e_free);
+
+            cell = work;
+            return;
         }
     }
 }
